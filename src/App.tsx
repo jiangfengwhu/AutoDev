@@ -52,6 +52,10 @@ import {
   sendBrowserNotification,
   type BrowserNotificationPermission,
 } from './lib/browserNotifications';
+import {
+  prefersReducedMotionMatch,
+  subscribeReducedMotionChange,
+} from './lib/villageA11y';
 
 const DEFAULT_PINNED_REPO: SelectedTargetRepo = {
   fullName: FIXED_TARGET_REPO.fullName,
@@ -97,6 +101,9 @@ export default function App() {
   const [reportModalRequirementId, setReportModalRequirementId] = useState<string | null>(null);
   const [approvedStampRunId, setApprovedStampRunId] = useState<string | null>(null);
   const [showBuildingLabels, setShowBuildingLabels] = useState(true);
+  const [motionPaused, setMotionPaused] = useState<boolean>(() =>
+    prefersReducedMotionMatch()
+  );
 
   // Browser desktop notification state (fires on every task completion/failure)
   const [notificationPermission, setNotificationPermission] =
@@ -167,6 +174,12 @@ export default function App() {
   useEffect(() => {
     document.body.dataset.mode = factoryMode;
   }, [factoryMode]);
+
+  useEffect(() => {
+    return subscribeReducedMotionChange((matches) => {
+      setMotionPaused(matches);
+    });
+  }, []);
 
   const openUnlockModal = useCallback((reason?: string) => {
     setUnlockReason(reason ?? null);
@@ -1073,7 +1086,8 @@ export default function App() {
         focusBuildingNonce={focusBuildingNonce}
         showBuildingLabels={showBuildingLabels}
         paused={Boolean(
-          drawerStationId ||
+          motionPaused ||
+            drawerStationId ||
             tasksDrawerOpen ||
             previewZoomOpen ||
             reportModalRequirementId ||
@@ -1098,6 +1112,8 @@ export default function App() {
         demoPlaying={demoPlaying}
         showBuildingLabels={showBuildingLabels}
         onToggleBuildingLabels={() => setShowBuildingLabels((prev) => !prev)}
+        motionPaused={motionPaused}
+        onToggleMotionPaused={() => setMotionPaused((prev) => !prev)}
         notificationPermission={notificationPermission}
         notificationsEnabled={notificationsEnabled}
         onToggleNotifications={handleToggleNotifications}
