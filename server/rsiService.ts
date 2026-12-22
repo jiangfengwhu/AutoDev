@@ -839,6 +839,33 @@ interface RemoteChannelTestReport {
   tokenUsage?: TokenUsageSummary;
 }
 
+export const RSI_SYNC_CONCURRENCY = 4;
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  async function runWorker(): Promise<void> {
+    while (true) {
+      const currentIndex = nextIndex;
+      nextIndex += 1;
+      if (currentIndex >= items.length) {
+        return;
+      }
+      results[currentIndex] = await worker(items[currentIndex], currentIndex);
+    }
+  }
+
+  await Promise.all(Array.from({ length: limit }, () => runWorker()));
+  return results;
+}
+
 /**
  * Syncs real completed GitHub Actions runs + structured channel test reports from target repo,
  * creates real TestExecutionReport entries, captures failed runs/tests as FailureIncidents,
@@ -865,17 +892,23 @@ export async function syncRepoTestReportsAndFailures(
   );
 
   const completedRuns = actionsRes.runs.filter((r) => r.status === 'completed').slice(0, 15);
+  const uncachedRuns = completedRuns.filter((run) => !knownReportRunIds.has(run.id));
   let syncedReportsCount = 0;
   let newIncidentsCount = 0;
   const newlyCreatedIncidentIds: string[] = [];
 
-  for (const run of completedRuns) {
-    // Check if we already synced a rich report for this run
-    const alreadyHasReport = knownReportRunIds.has(run.id);
+  type FetchedRunResult = {
+    run: (typeof completedRuns)[number];
+    structuredReport: TestExecutionReport | null;
+    remoteJson: RemoteChannelTestReport | null;
+  };
 
-    // 1. Try reading structured JSON report uploaded by autodev-agy.yml on autodev-plan-channel
-    let structuredReport: TestExecutionReport | null = null;
-    if (!alreadyHasReport) {
+  const fetchedRuns = await mapWithConcurrency<
+    (typeof completedRuns)[number],
+    FetchedRunResult
+  >(uncachedRuns, RSI_SYNC_CONCURRENCY, async (run) => {
+    try {
+      // 1. Try reading structured JSON report uploaded by autodev-agy.yml on autodev-plan-channel
       const remoteJson = await readPlanChannelJson<RemoteChannelTestReport>(
         owner,
         repo,
@@ -887,7 +920,7 @@ export async function syncRepoTestReportsAndFailures(
         const passed = Number(remoteJson.passed || 0);
         const failed = Number(remoteJson.failed || 0);
         const skipped = Number(remoteJson.skipped || 0);
-        structuredReport = {
+        const structuredReport: TestExecutionReport = {
           id: `tr-gh-${run.id}`,
           repoFullName,
           actionsRunId: run.id,
@@ -927,55 +960,15 @@ export async function syncRepoTestReportsAndFailures(
           tokenUsage: remoteJson.tokenUsage,
         };
 
-        if (remoteJson.agyExitCode !== undefined || remoteJson.agySessionId) {
-          attachAgySessionToRun(
-            {
-              runId: remoteJson.runId || undefined,
-              branchName: remoteJson.branch || run.headBranch,
-            },
-            {
-              sessionId: remoteJson.agySessionId || undefined,
-              branchName: remoteJson.branch || run.headBranch,
-              actionsRunId: run.id,
-              exitCode:
-                typeof remoteJson.agyExitCode === 'number'
-                  ? remoteJson.agyExitCode
-                  : run.conclusion === 'success'
-                    ? 0
-                    : 1,
-              reused: Boolean(remoteJson.agySessionReused),
-              consecutiveReuseCount: 0,
-              updatedAt: remoteJson.executedAt || run.updatedAt || run.createdAt,
-            }
-          );
-        }
-
-        if (remoteJson.codingFinalOutput && remoteJson.codingFinalOutput.trim()) {
-          attachCodingOutputToRun(
-            {
-              runId: remoteJson.runId || undefined,
-              branchName: remoteJson.branch || run.headBranch,
-            },
-            {
-              content: remoteJson.codingFinalOutput.trim(),
-              commitSha: remoteJson.commitSha,
-              model: remoteJson.model,
-              actionsRunId: run.id,
-              actionsUrl: remoteJson.actionsUrl || run.htmlUrl,
-              repairRounds: remoteJson.repairRounds,
-              capturedAt: remoteJson.executedAt || run.updatedAt || run.createdAt,
-              tokenUsage: remoteJson.tokenUsage,
-            }
-          );
-        }
+        return { run, structuredReport, remoteJson };
       }
-    }
 
-    // 2. Otherwise inspect real GitHub Actions job steps & log tail
-    if (!alreadyHasReport && !structuredReport) {
+      // 2. Otherwise inspect real GitHub Actions job steps & log tail (skip unused live-stream queries)
       let detail: Awaited<ReturnType<typeof getGitHubActionRunDetail>> | null = null;
       try {
-        detail = await getGitHubActionRunDetail(owner, repo, run.id);
+        detail = await getGitHubActionRunDetail(owner, repo, run.id, {
+          includeLiveStream: false,
+        });
       } catch {
         detail = null;
       }
@@ -1000,7 +993,7 @@ export async function syncRepoTestReportsAndFailures(
           ? Math.min(120 * 60_000, endMs - startMs)
           : 0;
 
-      structuredReport = {
+      const structuredReport: TestExecutionReport = {
         id: `tr-gh-${run.id}`,
         repoFullName,
         actionsRunId: run.id,
@@ -1020,6 +1013,57 @@ export async function syncRepoTestReportsAndFailures(
         cases: parsed.cases,
         rawLogExcerpt: combinedLogs ? combinedLogs.slice(-3000) : undefined,
       };
+
+      return { run, structuredReport, remoteJson: null };
+    } catch {
+      return { run, structuredReport: null, remoteJson: null };
+    }
+  });
+
+  // Persist fetched reports, session links, coding outputs, and failure incidents in original completedRuns order
+  for (const { run, structuredReport, remoteJson } of fetchedRuns) {
+    if (remoteJson) {
+      if (remoteJson.agyExitCode !== undefined || remoteJson.agySessionId) {
+        attachAgySessionToRun(
+          {
+            runId: remoteJson.runId || undefined,
+            branchName: remoteJson.branch || run.headBranch,
+          },
+          {
+            sessionId: remoteJson.agySessionId || undefined,
+            branchName: remoteJson.branch || run.headBranch,
+            actionsRunId: run.id,
+            exitCode:
+              typeof remoteJson.agyExitCode === 'number'
+                ? remoteJson.agyExitCode
+                : run.conclusion === 'success'
+                  ? 0
+                  : 1,
+            reused: Boolean(remoteJson.agySessionReused),
+            consecutiveReuseCount: 0,
+            updatedAt: remoteJson.executedAt || run.updatedAt || run.createdAt,
+          }
+        );
+      }
+
+      if (remoteJson.codingFinalOutput && remoteJson.codingFinalOutput.trim()) {
+        attachCodingOutputToRun(
+          {
+            runId: remoteJson.runId || undefined,
+            branchName: remoteJson.branch || run.headBranch,
+          },
+          {
+            content: remoteJson.codingFinalOutput.trim(),
+            commitSha: remoteJson.commitSha,
+            model: remoteJson.model,
+            actionsRunId: run.id,
+            actionsUrl: remoteJson.actionsUrl || run.htmlUrl,
+            repairRounds: remoteJson.repairRounds,
+            capturedAt: remoteJson.executedAt || run.updatedAt || run.createdAt,
+            tokenUsage: remoteJson.tokenUsage,
+          }
+        );
+      }
     }
 
     if (structuredReport) {
@@ -1071,7 +1115,7 @@ export async function syncRepoTestReportsAndFailures(
     }
   }
 
-  // Auto-analyze up to autoAnalyzeLimit pending incidents (newest first)
+  // Auto-analyze up to autoAnalyzeLimit pending incidents (newest first) with bounded concurrency
   const limit = options?.autoAnalyzeLimit ?? 3;
   let analyzedCount = 0;
   if (limit > 0 && (process.env.GEMINI_API_KEY?.trim() || isShushengConfigured())) {
@@ -1085,14 +1129,20 @@ export async function syncRepoTestReportsAndFailures(
       ])
     ).slice(0, limit);
 
-    for (const id of pendingIds) {
-      try {
-        await runAttributionForIncident(id);
-        analyzedCount += 1;
-      } catch {
-        // non-fatal, error persisted on incident
+    const attributionResults = await mapWithConcurrency(
+      pendingIds,
+      RSI_SYNC_CONCURRENCY,
+      async (id) => {
+        try {
+          await runAttributionForIncident(id);
+          return true;
+        } catch {
+          // non-fatal, error persisted on incident
+          return false;
+        }
       }
-    }
+    );
+    analyzedCount = attributionResults.filter(Boolean).length;
   }
 
   setRsiLastSyncedAt(new Date().toISOString());

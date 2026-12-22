@@ -1786,7 +1786,8 @@ export interface GitHubActionJobDetail {
 export async function getGitHubActionRunDetail(
   owner: string,
   repo: string,
-  runId: number
+  runId: number,
+  options?: { includeLiveStream?: boolean }
 ): Promise<{
   jobs: GitHubActionJobDetail[];
   liveAgyStream: LiveAgyStreamSnapshot | null;
@@ -1796,6 +1797,7 @@ export async function getGitHubActionRunDetail(
     throw new Error('未配置 GITHUB_TOKEN');
   }
 
+  const includeLiveStream = options?.includeLiveStream ?? true;
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   const [jobsData, liveAgyStream] = await Promise.all([
     githubRequest<{
@@ -1814,7 +1816,9 @@ export async function getGitHubActionRunDetail(
         }>;
       }>;
     }>(token, `${repoPath}/actions/runs/${runId}/jobs`),
-    fetchLiveAgyStreamForRun(token, repoPath, runId),
+    includeLiveStream
+      ? fetchLiveAgyStreamForRun(token, repoPath, runId)
+      : Promise.resolve(null),
   ]);
 
   const jobs: GitHubActionJobDetail[] = await Promise.all(
