@@ -394,7 +394,7 @@ export function ApprovalView({
               setFeedback(null);
               setPreviewError(null);
             }}
-            className="rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[13px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none max-w-[280px]"
+            className="rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[13px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90 max-w-[280px]"
           >
             {runs.map((r) => (
               <option key={r.id} value={r.id}>
@@ -680,7 +680,7 @@ export function ApprovalView({
               value={approvalNote}
               onChange={(e) => setApprovalNote(e.target.value)}
               placeholder="输入发布说明或退回修改意见…"
-              className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 text-[13px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus:outline-none"
+              className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 text-[13px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
             />
           </div>
 

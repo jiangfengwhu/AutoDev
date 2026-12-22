@@ -531,7 +531,7 @@ export function PipelineBoardView({
                       value={selectedBranch}
                       onChange={(e) => setSelectedBranch(e.target.value)}
                       disabled={dispatching || candidateBranches.length === 0}
-                      className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none disabled:opacity-50"
+                      className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90 disabled:opacity-50"
                     >
                       {candidateBranches.length === 0 ? (
                         <option value="">暂无可用分支</option>
@@ -557,7 +557,7 @@ export function PipelineBoardView({
                       value={selectedModel}
                       onChange={(e) => setSelectedModel(e.target.value)}
                       disabled={dispatching}
-                      className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none disabled:opacity-50"
+                      className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90 disabled:opacity-50"
                     >
                       {availableModels.map((m) => (
                         <option key={m.id} value={m.id}>
@@ -579,7 +579,7 @@ export function PipelineBoardView({
                       value={selectedMode}
                       onChange={(e) => setSelectedMode(e.target.value)}
                       disabled={dispatching}
-                      className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none disabled:opacity-50"
+                      className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90 disabled:opacity-50"
                     >
                       {AGY_AGENT_MODES.map((m) => (
                         <option key={m.id} value={m.id}>

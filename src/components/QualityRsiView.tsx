@@ -31,6 +31,7 @@ import {
   YAxis,
 } from 'recharts';
 import { apiFetch } from '../lib/editAuthClient';
+import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
 import {
   ROOT_CAUSE_LABELS,
   RSI_BUDGET_LIMITS,
@@ -704,11 +705,14 @@ export function QualityRsiView({
   const activePromptText = data?.effectivePrompts?.[previewStage] ?? '';
 
   return (
-    <div className="space-y-6">
+    <Tabs
+      value={topSection}
+      onValueChange={(next) => setTopSection(next as 'rsi' | 'feedback' | 'errors')}
+      className="space-y-6"
+    >
       {/* Top-level QA·RSI & Production Signals Segmented Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="tablist"
+        <TabList
           aria-label="质检进化与线上信号台切换"
           className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg border border-slate-200 bg-slate-100"
         >
@@ -719,12 +723,9 @@ export function QualityRsiView({
               ['errors', '线上报错自愈'],
             ] as const
           ).map(([sectionKey, label]) => (
-            <button
+            <Tab
               key={sectionKey}
-              type="button"
-              role="tab"
-              aria-selected={topSection === sectionKey}
-              onClick={() => setTopSection(sectionKey)}
+              value={sectionKey}
               className={`px-3.5 py-1.5 text-[13px] font-medium rounded-md transition-colors whitespace-nowrap ${
                 topSection === sectionKey
                   ? 'bg-white text-slate-900 shadow-xs'
@@ -732,14 +733,14 @@ export function QualityRsiView({
               }`}
             >
               {label}
-            </button>
+            </Tab>
           ))}
-        </div>
+        </TabList>
       </div>
 
-      {topSection !== 'rsi' ? (
+      <TabPanel value="feedback">
         <SignalsHubPanel
-          mode={topSection}
+          mode="feedback"
           repoFullName={repoFullName}
           refreshNonce={refreshNonce}
           activeTasks={activeTasks}
@@ -749,8 +750,23 @@ export function QualityRsiView({
           onErrorToast={onErrorToast}
           onSuccessToast={onSuccessToast}
         />
-      ) : (
-        <>
+      </TabPanel>
+
+      <TabPanel value="errors">
+        <SignalsHubPanel
+          mode="errors"
+          repoFullName={repoFullName}
+          refreshNonce={refreshNonce}
+          activeTasks={activeTasks}
+          onBackgroundTaskStarted={onBackgroundTaskStarted}
+          onOpenPrdWorkspace={onOpenPrdWorkspace}
+          onClosePavilion={onClosePavilion}
+          onErrorToast={onErrorToast}
+          onSuccessToast={onSuccessToast}
+        />
+      </TabPanel>
+
+      <TabPanel value="rsi" className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#30363D]">
         <div>
@@ -838,7 +854,7 @@ export function QualityRsiView({
                   id="rsi-inc-source"
                   value={incidentSource}
                   onChange={(e) => setIncidentSource(e.target.value as FailureIncidentSource)}
-                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[13px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[13px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                 >
                   <option value="manual_acceptance">人工验收发现问题</option>
                   <option value="test_failure">自动化测试用例失败</option>
@@ -861,7 +877,7 @@ export function QualityRsiView({
                   value={incidentTitle}
                   onChange={(e) => setIncidentTitle(e.target.value)}
                   placeholder="例如：D1 迁移重复建表导致预览部署失败"
-                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[13px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus:outline-none"
+                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[13px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                 />
               </div>
               <div>
@@ -877,7 +893,7 @@ export function QualityRsiView({
                   value={incidentBranch}
                   onChange={(e) => setIncidentBranch(e.target.value)}
                   placeholder="main 或 autodev/feat-*"
-                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-1.5 font-mono text-[12px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus:outline-none"
+                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-1.5 font-mono text-[12px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                 />
               </div>
             </div>
@@ -895,7 +911,7 @@ export function QualityRsiView({
                 value={incidentSummary}
                 onChange={(e) => setIncidentSummary(e.target.value)}
                 placeholder="简述报错原因、失败用例表现或人工验收中暴露的缺陷…"
-                className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 text-[13px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus:outline-none"
+                className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 text-[13px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
               />
             </div>
 
@@ -912,7 +928,7 @@ export function QualityRsiView({
                 value={incidentEvidence}
                 onChange={(e) => setIncidentEvidence(e.target.value)}
                 placeholder="粘贴控制台日志、Playwright 断言失败堆栈或 Wrangler 输出…"
-                className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 font-mono text-[12px] text-[#C9D1D9] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus:outline-none"
+                className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 font-mono text-[12px] text-[#C9D1D9] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
               />
             </div>
 
@@ -1419,38 +1435,38 @@ export function QualityRsiView({
 
       {/* Main 3-Tab Operational Workbench */}
       <section className="rounded-md border border-[#30363D] bg-[#161B22] overflow-hidden">
-        <div className="px-5 py-3 border-b border-[#30363D] flex flex-wrap items-center justify-between gap-3">
-          <div
-            role="tablist"
-            aria-label="质量与 RSI 工作区切换"
-            className="inline-flex items-center gap-1 rounded-md bg-[#0D1117] p-1 border border-[#30363D]"
-          >
-            {(
-              [
-                { id: 'reports', label: '测试执行明细', count: data?.testReports.length ?? 0 },
-                { id: 'incidents', label: '失败归因与沉淀决策', count: data?.incidents.length ?? 0 },
-                { id: 'rules', label: 'RSI System Prompt 规则库', count: data?.rules.length ?? 0 },
-              ] as const
-            ).map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`rounded px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap tabular-nums ${
-                    active
-                      ? 'bg-[#21262D] text-[#F0F6FC]'
-                      : 'text-[#8B949E] hover:text-[#C9D1D9]'
-                  }`}
-                >
-                  {tab.label} ({tab.count})
-                </button>
-              );
-            })}
-          </div>
+        <Tabs
+          value={activeTab}
+          onValueChange={(next) => setActiveTab(next as 'reports' | 'incidents' | 'rules')}
+        >
+          <div className="px-5 py-3 border-b border-[#30363D] flex flex-wrap items-center justify-between gap-3">
+            <TabList
+              aria-label="质量与 RSI 工作区切换"
+              className="inline-flex items-center gap-1 rounded-md bg-[#0D1117] p-1 border border-[#30363D]"
+            >
+              {(
+                [
+                  { id: 'reports', label: '测试执行明细', count: data?.testReports.length ?? 0 },
+                  { id: 'incidents', label: '失败归因与沉淀决策', count: data?.incidents.length ?? 0 },
+                  { id: 'rules', label: 'RSI System Prompt 规则库', count: data?.rules.length ?? 0 },
+                ] as const
+              ).map((tab) => {
+                const active = activeTab === tab.id;
+                return (
+                  <Tab
+                    key={tab.id}
+                    value={tab.id}
+                    className={`rounded px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap tabular-nums ${
+                      active
+                        ? 'bg-[#21262D] text-[#F0F6FC]'
+                        : 'text-[#8B949E] hover:text-[#C9D1D9]'
+                    }`}
+                  >
+                    {tab.label} ({tab.count})
+                  </Tab>
+                );
+              })}
+            </TabList>
 
           {activeTab === 'rules' && (
             <div className="flex flex-wrap items-center gap-2">
@@ -1488,8 +1504,7 @@ export function QualityRsiView({
         </div>
 
         {/* TAB 1: Test Execution Reports Table */}
-        {activeTab === 'reports' && (
-          <div className="bg-[#0D1117]">
+        <TabPanel value="reports" className="bg-[#0D1117]">
             {!data || data.testReports.length === 0 ? (
               <div className="px-6 py-12 text-center space-y-3">
                 <div className="text-[14px] font-medium text-[#F0F6FC]">
@@ -1661,12 +1676,10 @@ export function QualityRsiView({
                 </div>
               </div>
             )}
-          </div>
-        )}
+          </TabPanel>
 
         {/* TAB 2: Failure Incidents & RSI Attribution Stream */}
-        {activeTab === 'incidents' && (
-          <div className="divide-y divide-[#21262D] bg-[#0D1117]">
+        <TabPanel value="incidents" className="divide-y divide-[#21262D] bg-[#0D1117]">
             {!data || data.incidents.length === 0 ? (
               <div className="px-6 py-12 text-center space-y-2">
                 <div className="text-[14px] font-medium text-[#F0F6FC]">
@@ -1867,12 +1880,10 @@ export function QualityRsiView({
                 );
               })
             )}
-          </div>
-        )}
+          </TabPanel>
 
         {/* TAB 3: RSI System Prompt Rules Library & Live Injection Preview */}
-        {activeTab === 'rules' && (
-          <div className="bg-[#0D1117] p-5 space-y-5">
+        <TabPanel value="rules" className="bg-[#0D1117] p-5 space-y-5">
             {/* RSI Anti-Bloat Prompt Budget Guardrail Strip */}
             {data?.budget && (
               <div className="rounded-md border border-[#30363D] bg-[#161B22] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-[12px]">
@@ -1975,7 +1986,7 @@ export function QualityRsiView({
                       value={newRuleTitle}
                       onChange={(e) => setNewRuleTitle(e.target.value)}
                       placeholder="例如：所有 D1 SQL 迁移必须使用 IF NOT EXISTS"
-                      className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                      className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                     />
                   </div>
                   <div>
@@ -1986,7 +1997,7 @@ export function QualityRsiView({
                       id="rsi-rule-stage"
                       value={newRuleStage}
                       onChange={(e) => setNewRuleStage(e.target.value as RsiTargetStage)}
-                      className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-2.5 py-1.5 text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                      className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-2.5 py-1.5 text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                     >
                       <option value="all">全链路通用</option>
                       <option value="architect">Architect 架构规划</option>
@@ -2004,7 +2015,7 @@ export function QualityRsiView({
                         id="rsi-rule-severity"
                         value={newRuleSeverity}
                         onChange={(e) => setNewRuleSeverity(e.target.value as RsiRuleSeverity)}
-                        className="rounded-md border border-[#30363D] bg-[#0D1117] px-2 py-1.5 text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                        className="rounded-md border border-[#30363D] bg-[#0D1117] px-2 py-1.5 text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                       >
                         <option value="critical">Critical</option>
                         <option value="recommended">Recommended</option>
@@ -2013,7 +2024,7 @@ export function QualityRsiView({
                         aria-label="根因分类"
                         value={newRuleCategory}
                         onChange={(e) => setNewRuleCategory(e.target.value as RsiRootCauseCategory)}
-                        className="rounded-md border border-[#30363D] bg-[#0D1117] px-2 py-1.5 text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                        className="rounded-md border border-[#30363D] bg-[#0D1117] px-2 py-1.5 text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                       >
                         {(Object.keys(ROOT_CAUSE_LABELS) as RsiRootCauseCategory[]).map((cat) => (
                           <option key={cat} value={cat}>
@@ -2034,7 +2045,7 @@ export function QualityRsiView({
                     value={newRuleDirective}
                     onChange={(e) => setNewRuleDirective(e.target.value)}
                     placeholder="填写将直接注入下游 Agent System Prompt 的具体硬性规范…"
-                    className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                    className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                   />
                 </div>
                 <div className="flex justify-end gap-2">
@@ -2234,11 +2245,10 @@ export function QualityRsiView({
                 })}
               </div>
             )}
-          </div>
-        )}
+          </TabPanel>
+        </Tabs>
       </section>
-        </>
-      )}
-    </div>
+      </TabPanel>
+    </Tabs>
   );
 }

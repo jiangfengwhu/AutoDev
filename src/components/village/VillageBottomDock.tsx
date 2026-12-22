@@ -133,7 +133,10 @@ export function VillageBottomDock({
 
   if (collapsed) {
     return (
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20">
+      <nav
+        aria-label="研发村快捷控制栏"
+        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20"
+      >
         <button
           type="button"
           data-testid="dock-expand-btn"
@@ -143,18 +146,20 @@ export function VillageBottomDock({
           <ChevronUp className="h-3.5 w-3.5" />
           <span>展开镜头与工位栏</span>
         </button>
-      </div>
+      </nav>
     );
   }
 
   return (
-    <div
+    <nav
+      aria-label="研发村快捷控制栏"
       data-testid="village-bottom-dock"
       className="fixed bottom-3.5 left-1/2 -translate-x-1/2 z-20 max-w-[96vw] flex flex-col items-center gap-1.5"
     >
       {/* On-demand 6-Department Quick-Jump Popover */}
       {stationsPopoverOpen && (
         <div
+          id="dock-stations-popover"
           data-testid="stations-popover"
           className="rounded-2xl bg-white/95 border border-white/85 px-3 py-2 shadow-[0_18px_40px_-10px_rgba(15,23,42,0.18),0_4px_12px_rgba(15,23,42,0.06)] flex flex-wrap items-center justify-center gap-1.5"
         >
@@ -248,6 +253,7 @@ export function VillageBottomDock({
                 key={cam.id}
                 type="button"
                 data-testid={`cam-preset-${cam.id}`}
+                aria-pressed={active}
                 onClick={() => onSelectCameraPreset(cam.id)}
                 className={`rounded-full px-2.5 py-1 text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   active
@@ -273,6 +279,7 @@ export function VillageBottomDock({
                 key={item.id}
                 type="button"
                 data-testid={`atmo-preset-${item.id}`}
+                aria-pressed={active}
                 onClick={() => onSelectAtmosphere(item.id)}
                 className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   active
@@ -304,6 +311,8 @@ export function VillageBottomDock({
           <button
             type="button"
             data-testid="dock-stations-toggle"
+            aria-expanded={stationsPopoverOpen}
+            aria-controls="dock-stations-popover"
             onClick={() => setStationsPopoverOpen((o) => !o)}
             className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
               stationsPopoverOpen
@@ -422,6 +431,6 @@ export function VillageBottomDock({
           </button>
         </div>
       </div>
-    </div>
+    </nav>
   );
 }

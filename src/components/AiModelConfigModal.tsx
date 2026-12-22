@@ -309,7 +309,7 @@ export function AiModelConfigModal({
                     onChange={(e) => setGeminiPrimaryModel(e.target.value)}
                     placeholder="gemini-4-hydrogen"
                     required
-                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                   />
                   <span className="block text-[10.5px] text-[#8B949E]">
                     架构策划 / 任务书 / RSI 归因
@@ -326,7 +326,7 @@ export function AiModelConfigModal({
                     onChange={(e) => setGeminiFallbackModel(e.target.value)}
                     placeholder="gemini-3.1-flash-lite"
                     required
-                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                   />
                   <span className="block text-[10.5px] text-[#8B949E]">
                     主模型 503 繁忙时优先降级
@@ -343,7 +343,7 @@ export function AiModelConfigModal({
                     onChange={(e) => setGeminiDecisionModel(e.target.value)}
                     placeholder="gemini-decision-1"
                     required
-                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                   />
                   <span className="block text-[10.5px] text-[#8B949E]">
                     反馈分诊 / 报错过滤 / RSI 门控（直连，不降级备用）
@@ -381,7 +381,7 @@ export function AiModelConfigModal({
                     onChange={(e) => setBackupProviderName(e.target.value)}
                     placeholder="书生·端砚"
                     maxLength={40}
-                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                   />
                 </label>
 
@@ -396,7 +396,7 @@ export function AiModelConfigModal({
                     onChange={(e) => setBackupModel(e.target.value)}
                     placeholder="intern-s2"
                     required
-                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                   />
                   <datalist id="backup-discovered-models">
                     {discoveredModels.map((m) => (
@@ -415,7 +415,7 @@ export function AiModelConfigModal({
                     onChange={(e) => setBackupBaseUrl(e.target.value)}
                     placeholder="https://discovery-api.intern-ai.org.cn/v1"
                     required
-                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                   />
                 </label>
 
@@ -455,7 +455,7 @@ export function AiModelConfigModal({
                         ? '留空保持当前密钥不变；输入新密钥可覆盖'
                         : '输入兼容接口 API Key（或在 Secrets 中配置 AUTODEV_BACKUP_API_KEY / SHUSHENG_APIKEY）'
                     }
-                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 font-mono text-[12px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus:outline-none"
+                    className="w-full rounded-md border border-[#30363D] bg-[#161B22] px-2.5 py-1.5 font-mono text-[12px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                   />
                   <p className="text-[11px] text-[#8B949E]">
                     {keySourceBadge} · 自定义密钥仅在本地服务端加密存储，绝不回传前端或同步至 GitHub。

@@ -937,7 +937,7 @@ export function EnvironmentView({
                     value={wipeConfirmText}
                     onChange={(e) => setWipeConfirmText(e.target.value)}
                     placeholder="输入 RESET"
-                    className="rounded-md border border-[#F85149]/50 bg-[#161B22] px-3 py-1.5 font-mono text-[12px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#FF7B72] focus:outline-none w-full sm:w-[160px]"
+                    className="rounded-md border border-[#F85149]/50 bg-[#161B22] px-3 py-1.5 font-mono text-[12px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#FF7B72] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90 w-full sm:w-[160px]"
                   />
                 </div>
               )}
