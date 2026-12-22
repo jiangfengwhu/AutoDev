@@ -51,11 +51,21 @@ export interface VillageProjectedOverlay {
   hoveredBuildingId: VillageBuildingId | null;
 }
 
+export type VillageWebGLStatus = 'ready' | 'unavailable' | 'context-lost' | 'error';
+
+export class WebGLUnavailableError extends Error {
+  constructor(message = '当前浏览器环境不支持或已禁用 WebGL 渲染。') {
+    super(message);
+    this.name = 'WebGLUnavailableError';
+  }
+}
+
 export interface VillageControllerCallbacks {
   onSelectBuilding: (stationId: FactoryStationId, buildingId: VillageBuildingId) => void;
   onOverlayUpdate: (overlay: VillageProjectedOverlay) => void;
   onUserOrbitStart?: () => void;
   onCelebrationComplete?: () => void;
+  onWebGLStatusChange?: (status: VillageWebGLStatus, reason?: string) => void;
 }
 
 const BUILDING_LABELS: Array<{
@@ -98,6 +108,7 @@ export class VillageSceneController {
   private isSoftwareGl = false;
   private disposed = false;
   private paused = false;
+  private contextLost = false;
   private rafId = 0;
   private timerId = 0;
   private lastFrameMs = 0;
@@ -140,17 +151,35 @@ export class VillageSceneController {
     this.snapshot = initialSnapshot;
     this.callbacks = callbacks;
 
-    // 1. Detect software WebGL before constructing renderer
-    const probeCanvas = document.createElement('canvas');
-    const probeGl =
-      probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+    // 1. Verify WebGL availability and detect software WebGL before constructing renderer
+    let probeGl: WebGL2RenderingContext | WebGLRenderingContext | null = null;
+    try {
+      const probeCanvas = document.createElement('canvas');
+      probeGl =
+        (probeCanvas.getContext('webgl2') as WebGL2RenderingContext | null) ||
+        (probeCanvas.getContext('webgl') as WebGLRenderingContext | null);
+    } catch (err) {
+      const reason =
+        err instanceof Error ? err.message : '浏览器阻止了 WebGL 上下文创建';
+      this.callbacks.onWebGLStatusChange?.('unavailable', reason);
+      throw new WebGLUnavailableError(reason);
+    }
+
+    if (!probeGl) {
+      const reason = '无法获取 WebGL/WebGL2 渲染上下文（可能未启用硬件加速或已被浏览器禁用）';
+      this.callbacks.onWebGLStatusChange?.('unavailable', reason);
+      throw new WebGLUnavailableError(reason);
+    }
+
     let glRendererName = '';
-    if (probeGl) {
+    try {
       const dbg = probeGl.getExtension('WEBGL_debug_renderer_info');
       glRendererName = String(
         probeGl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : probeGl.RENDERER) || ''
       );
       probeGl.getExtension('WEBGL_lose_context')?.loseContext();
+    } catch {
+      // Ignore probe telemetry errors; WebGL context itself is available
     }
     this.isSoftwareGl =
       /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(glRendererName);
@@ -159,10 +188,17 @@ export class VillageSceneController {
     const height = Math.max(container.clientHeight || window.innerHeight, 320);
 
     // 2. Renderer with ACESFilmic tone mapping and software-GL cost scaling
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        antialias: !this.isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+    } catch (err) {
+      const reason =
+        err instanceof Error ? err.message : 'THREE.WebGLRenderer 初始化失败';
+      this.callbacks.onWebGLStatusChange?.('error', reason);
+      throw err instanceof Error ? err : new Error(reason);
+    }
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
@@ -268,17 +304,21 @@ export class VillageSceneController {
     // Layer 1 strictly for simplified invisible hitboxes
     this.raycaster.layers.set(1);
 
-    // 7. Pointer & Resize Listeners
+    // 7. Pointer, WebGL Context & Resize Listeners
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointerdown', this.handlePointerDown);
     canvas.addEventListener('pointermove', this.handlePointerMove);
     canvas.addEventListener('pointerup', this.handlePointerUp);
+    canvas.addEventListener('webglcontextlost', this.handleContextLost);
+    canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.container);
 
     this.stageKey = this.computeStageKey(initialSnapshot);
     this.stageEnteredAtSec = 0;
+
+    this.callbacks.onWebGLStatusChange?.('ready');
 
     // Start animation loop
     this.lastFrameMs = performance.now();
@@ -365,8 +405,41 @@ export class VillageSceneController {
     this.cameraGoalPos.set(anchor.x + 2.4, 9.6, anchor.z + 13.5);
   }
 
-  private handleResize(): void {
+  private handleContextLost = (event: Event): void => {
+    event.preventDefault();
     if (this.disposed) return;
+    this.contextLost = true;
+    this.cancelScheduledFrame();
+    this.callbacks.onWebGLStatusChange?.(
+      'context-lost',
+      '浏览器触发了 webglcontextlost 事件，正在等待图形上下文恢复。'
+    );
+  };
+
+  private handleContextRestored = (): void => {
+    if (this.disposed) return;
+    this.contextLost = false;
+    this.handleResize();
+    this.callbacks.onWebGLStatusChange?.('ready');
+    if (!this.paused) {
+      this.lastFrameMs = performance.now();
+      this.scheduleNextFrame();
+    }
+  };
+
+  private cancelScheduledFrame(): void {
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    if (this.timerId) {
+      window.clearTimeout(this.timerId);
+      this.timerId = 0;
+    }
+  }
+
+  private handleResize(): void {
+    if (this.disposed || this.contextLost) return;
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
     this.camera.aspect = width / height;
@@ -535,22 +608,15 @@ export class VillageSceneController {
     if (this.disposed || this.paused === paused) return;
     this.paused = paused;
     if (paused) {
-      if (this.rafId) {
-        cancelAnimationFrame(this.rafId);
-        this.rafId = 0;
-      }
-      if (this.timerId) {
-        window.clearTimeout(this.timerId);
-        this.timerId = 0;
-      }
-    } else {
+      this.cancelScheduledFrame();
+    } else if (!this.contextLost) {
       this.lastFrameMs = performance.now();
       this.scheduleNextFrame();
     }
   }
 
   private scheduleNextFrame(): void {
-    if (this.disposed || this.paused) return;
+    if (this.disposed || this.paused || this.contextLost) return;
     if (!this.isSoftwareGl) {
       this.rafId = requestAnimationFrame((ts) => this.renderStep(ts));
       return;
@@ -562,7 +628,7 @@ export class VillageSceneController {
       if (sync) {
         gl.flush();
         const pollFence = () => {
-          if (this.disposed) {
+          if (this.disposed || this.contextLost) {
             gl.deleteSync(sync);
             return;
           }
@@ -589,7 +655,7 @@ export class VillageSceneController {
   }
 
   private renderStep(nowMs: number): void {
-    if (this.disposed || this.paused) return;
+    if (this.disposed || this.paused || this.contextLost) return;
 
     const dt = Math.min(0.08, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
@@ -988,14 +1054,15 @@ export class VillageSceneController {
 
   public dispose(): void {
     this.disposed = true;
-    cancelAnimationFrame(this.rafId);
-    window.clearTimeout(this.timerId);
+    this.cancelScheduledFrame();
     this.resizeObserver.disconnect();
 
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('pointerdown', this.handlePointerDown);
     canvas.removeEventListener('pointermove', this.handlePointerMove);
     canvas.removeEventListener('pointerup', this.handlePointerUp);
+    canvas.removeEventListener('webglcontextlost', this.handleContextLost);
+    canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.controls.dispose();
     this.textures.dispose();

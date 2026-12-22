@@ -18,11 +18,15 @@ import { ApprovalView } from './components/ApprovalView';
 import { QualityRsiView, type QualityFocusTarget } from './components/QualityRsiView';
 import { RequirementReportModal } from './components/RequirementReportModal';
 import { ToastContainer } from './components/ToastContainer';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { SyncStatusBanner } from './components/SyncStatusBanner';
 import { DepartmentPavilionModal } from './components/village/DepartmentPavilionModal';
 import { EditUnlockModal } from './components/village/EditUnlockModal';
 import { PreviewZoomModal } from './components/cleanroom/PreviewZoomModal';
+import { Village2DFallback } from './components/village/Village2DFallback';
 import { VillageViewport } from './components/village/VillageViewport';
 import { VillageBottomDock } from './components/village/VillageBottomDock';
+import { useSyncHealth } from './lib/syncHealth';
 import type { AtmospherePresetId, CameraPresetId, VillageBuildingId } from './scene/villageConfig';
 import { FIXED_TARGET_REPO } from './lib/workflowBuilder';
 import { clearPrdDraft, loadPrdDraft } from './lib/prdDraftStorage';
@@ -163,6 +167,8 @@ export default function App() {
   const lastJobStatusRef = useRef<string | null>(null);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const { syncHealth, recordSyncSuccess, recordSyncFailure } = useSyncHealth();
+  const [retryingSync, setRetryingSync] = useState(false);
 
   useEffect(() => {
     document.body.dataset.mode = factoryMode;
@@ -289,44 +295,58 @@ export default function App() {
     );
   }, [notificationsEnabled, pushErrorToast, pushSuccessToast]);
 
-  const fetchOverviewMetrics = useCallback(async (repoFullName: string) => {
-    try {
-      const res = await fetch(
-        `/api/overview/metrics?repo=${encodeURIComponent(repoFullName)}`
-      );
-      if (!res.ok) return;
-      const data = (await res.json()) as SevenDayOverviewMetrics & {
-        metrics?: SevenDayOverviewMetrics;
-      };
-      const resolved = data.summary ? data : data.metrics ?? null;
-      if (resolved?.summary) {
-        setOverviewMetrics(resolved);
+  const fetchOverviewMetrics = useCallback(
+    async (repoFullName: string) => {
+      try {
+        const res = await fetch(
+          `/api/overview/metrics?repo=${encodeURIComponent(repoFullName)}`
+        );
+        if (!res.ok) {
+          recordSyncFailure('overview/metrics', new Error(`HTTP ${res.status}`));
+          return;
+        }
+        const data = (await res.json()) as SevenDayOverviewMetrics & {
+          metrics?: SevenDayOverviewMetrics;
+        };
+        const resolved = data.summary ? data : data.metrics ?? null;
+        if (resolved?.summary) {
+          setOverviewMetrics(resolved);
+        }
+        recordSyncSuccess();
+      } catch (err) {
+        recordSyncFailure('overview/metrics', err);
       }
-    } catch {
-      // non-fatal
-    }
-  }, []);
+    },
+    [recordSyncFailure, recordSyncSuccess]
+  );
 
-  const fetchRsiState = useCallback(async (repoFullName: string) => {
-    try {
-      const res = await fetch(
-        `/api/rsi/state?repo=${encodeURIComponent(repoFullName)}`
-      );
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        testReports?: TestExecutionReport[];
-        rules?: RsiSystemRule[];
-      };
-      if (Array.isArray(data.testReports)) {
-        setRsiReports(data.testReports);
+  const fetchRsiState = useCallback(
+    async (repoFullName: string) => {
+      try {
+        const res = await fetch(
+          `/api/rsi/state?repo=${encodeURIComponent(repoFullName)}`
+        );
+        if (!res.ok) {
+          recordSyncFailure('rsi/state', new Error(`HTTP ${res.status}`));
+          return;
+        }
+        const data = (await res.json()) as {
+          testReports?: TestExecutionReport[];
+          rules?: RsiSystemRule[];
+        };
+        if (Array.isArray(data.testReports)) {
+          setRsiReports(data.testReports);
+        }
+        if (Array.isArray(data.rules)) {
+          setRsiRules(data.rules);
+        }
+        recordSyncSuccess();
+      } catch (err) {
+        recordSyncFailure('rsi/state', err);
       }
-      if (Array.isArray(data.rules)) {
-        setRsiRules(data.rules);
-      }
-    } catch {
-      // non-fatal
-    }
-  }, []);
+    },
+    [recordSyncFailure, recordSyncSuccess]
+  );
 
   const fetchIntegrationsStatus = useCallback(async () => {
     setStatusLoading(true);
@@ -338,6 +358,7 @@ export default function App() {
       }
       const data = (await res.json()) as IntegrationsStatusResponse;
       setStatus(data);
+      recordSyncSuccess();
 
       if (data.github.connected && data.github.repos.length > 0) {
         const pinned = data.github.repos.find(
@@ -357,11 +378,12 @@ export default function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : '无法连接控制面服务端';
       setStatusError(msg);
+      recordSyncFailure('integrations/status', err);
       pushErrorToast(msg, '连通性检测失败');
     } finally {
       setStatusLoading(false);
     }
-  }, [pushErrorToast]);
+  }, [pushErrorToast, recordSyncFailure, recordSyncSuccess]);
 
   const fetchRunsAndLatestJob = useCallback(async () => {
     try {
@@ -369,6 +391,15 @@ export default function App() {
         fetch('/api/runs'),
         fetch('/api/agents/jobs/latest'),
       ]);
+
+      if (!runsRes.ok || !jobRes.ok) {
+        recordSyncFailure(
+          'runs/latest-job',
+          new Error(`HTTP ${!runsRes.ok ? runsRes.status : jobRes.status}`)
+        );
+      } else {
+        recordSyncSuccess();
+      }
 
       let loadedRuns: PipelineRun[] = [];
       if (runsRes.ok) {
@@ -450,15 +481,18 @@ export default function App() {
           lastJobStatusRef.current = null;
         }
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      recordSyncFailure('runs/latest-job', err);
     }
-  }, []);
+  }, [recordSyncFailure, recordSyncSuccess]);
 
   const fetchRuns = useCallback(async () => {
     try {
       const res = await fetch('/api/runs');
-      if (!res.ok) return;
+      if (!res.ok) {
+        recordSyncFailure('runs', new Error(`HTTP ${res.status}`));
+        return;
+      }
       const data = (await res.json()) as { runs?: PipelineRun[] };
       if (Array.isArray(data.runs)) {
         setRuns(data.runs);
@@ -467,10 +501,11 @@ export default function App() {
           setActiveRunId((prev) => prev ?? data.runs![0].id);
         }
       }
-    } catch {
-      // non-fatal
+      recordSyncSuccess();
+    } catch (err) {
+      recordSyncFailure('runs', err);
     }
-  }, []);
+  }, [recordSyncFailure, recordSyncSuccess]);
 
   const handleEnvironmentReset = useCallback(() => {
     setRuns([]);
@@ -497,8 +532,12 @@ export default function App() {
     async (detectTransitions: boolean) => {
       try {
         const res = await fetch('/api/tasks');
-        if (!res.ok) return;
+        if (!res.ok) {
+          recordSyncFailure('tasks', new Error(`HTTP ${res.status}`));
+          return;
+        }
         const data = (await res.json()) as { tasks?: BackgroundTask[] };
+        recordSyncSuccess();
         const nextTasks = Array.isArray(data.tasks) ? data.tasks : [];
 
         if (detectTransitions) {
@@ -567,8 +606,8 @@ export default function App() {
         }
         prevTaskStatusRef.current = nextMap;
         setBackgroundTasks(nextTasks);
-      } catch {
-        // retry on next poll
+      } catch (err) {
+        recordSyncFailure('tasks', err);
       }
     },
     [
@@ -580,6 +619,8 @@ export default function App() {
       notifyDesktop,
       pushErrorToast,
       pushSuccessToast,
+      recordSyncFailure,
+      recordSyncSuccess,
       selectedRepo.fullName,
     ]
   );
@@ -611,6 +652,40 @@ export default function App() {
     fetchRunsAndLatestJob,
   ]);
 
+  const handleRetrySync = useCallback(async () => {
+    setRetryingSync(true);
+    try {
+      await Promise.all([
+        fetchIntegrationsStatus(),
+        fetchRunsAndLatestJob(),
+        fetchBackgroundTasks(false),
+        fetchOverviewMetrics(selectedRepo.fullName),
+        fetchRsiState(selectedRepo.fullName),
+      ]);
+    } finally {
+      setRetryingSync(false);
+    }
+  }, [
+    fetchBackgroundTasks,
+    fetchIntegrationsStatus,
+    fetchOverviewMetrics,
+    fetchRsiState,
+    fetchRunsAndLatestJob,
+    selectedRepo.fullName,
+  ]);
+
+  // Lightweight background sync heartbeat so backend outages surface within one polling cycle
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      void fetchRuns();
+      void fetchBackgroundTasks(false);
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [fetchBackgroundTasks, fetchRuns]);
+
   const hasRunningBackgroundTask = backgroundTasks.some((t) => t.status === 'running');
 
   useEffect(() => {
@@ -623,7 +698,8 @@ export default function App() {
     if (typeof window !== 'undefined' && typeof window.EventSource === 'function') {
       try {
         keepalive = new window.EventSource('/api/tasks/keepalive');
-      } catch {
+      } catch (err) {
+        recordSyncFailure('tasks/keepalive', err);
         keepalive = null;
       }
     }
@@ -632,7 +708,7 @@ export default function App() {
       clearInterval(timer);
       keepalive?.close();
     };
-  }, [hasRunningBackgroundTask, fetchBackgroundTasks]);
+  }, [hasRunningBackgroundTask, fetchBackgroundTasks, recordSyncFailure]);
 
   const handleRunCompleted = useCallback((run: PipelineRun) => {
     setRuns((prev) => [run, ...prev.filter((r) => r.id !== run.id)]);
@@ -703,8 +779,12 @@ export default function App() {
     const timer = setInterval(async () => {
       try {
         const res = await fetch(`/api/agents/jobs/${encodeURIComponent(analysisJob.id)}`);
-        if (!res.ok) return;
+        if (!res.ok) {
+          recordSyncFailure('agents/jobs', new Error(`HTTP ${res.status}`));
+          return;
+        }
         const data = (await res.json()) as { job?: AnalysisJob };
+        recordSyncSuccess();
         const nextJob = data.job;
         if (!nextJob) return;
 
@@ -743,8 +823,8 @@ export default function App() {
             stationId: 'ST-01',
           });
         }
-      } catch {
-        // retry next tick
+      } catch (err) {
+        recordSyncFailure('agents/jobs', err);
       }
     }, 1200);
 
@@ -758,6 +838,8 @@ export default function App() {
     notifyDesktop,
     pushErrorToast,
     pushSuccessToast,
+    recordSyncFailure,
+    recordSyncSuccess,
     selectedRepo.fullName,
   ]);
 
@@ -861,7 +943,13 @@ export default function App() {
         const res = await fetch(
           `/api/github/actions-runs?repo=${encodeURIComponent(selectedRepo.fullName)}&per_page=10`
         );
-        if (!res.ok || cancelled) return;
+        if (!res.ok) {
+          if (!cancelled) {
+            recordSyncFailure('github/actions-runs', new Error(`HTTP ${res.status}`));
+          }
+          return;
+        }
+        if (cancelled) return;
         const data = (await res.json()) as {
           runs?: Array<{
             headBranch?: string;
@@ -871,6 +959,7 @@ export default function App() {
             createdAt?: string;
           }>;
         };
+        recordSyncSuccess();
         const list = Array.isArray(data.runs) ? data.runs : [];
         // Match coding runs: workflow_dispatch runs execute on ref `main` with name "AutoDev AGY Coding Runner",
         // so match by coding workflow name created AFTER this PR's creation (tight 5s slack) OR direct headBranch match.
@@ -914,8 +1003,10 @@ export default function App() {
             });
           }
         }
-      } catch {
-        // non-fatal
+      } catch (err) {
+        if (!cancelled) {
+          recordSyncFailure('github/actions-runs', err);
+        }
       }
     };
     checkActions();
@@ -932,6 +1023,8 @@ export default function App() {
     inFlightPrCreatedAtMs,
     inFlightPrRun?.prdTitle,
     notifyDesktop,
+    recordSyncFailure,
+    recordSyncSuccess,
     selectedRepo.fullName,
     refreshNonce,
   ]);
@@ -1058,33 +1151,55 @@ export default function App() {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden text-[#0F172A] bg-[#B6DCF6]">
+      {/* Non-blocking live sync health warning banner */}
+      <SyncStatusBanner
+        health={syncHealth}
+        retrying={retryingSync}
+        onRetry={handleRetrySync}
+      />
+
       {/* =====================================================================
           FULL-SCREEN 3D SUNLIT MINIATURE ARCHITECTURAL AUTOMATION VILLAGE
          ===================================================================== */}
-      <VillageViewport
-        snapshot={factorySnapshot}
-        repoFullName={selectedRepo.fullName}
-        factoryMode={factoryMode}
-        atmospherePreset={atmospherePreset}
-        cameraPreset={cameraPreset}
-        cameraPresetNonce={cameraPresetNonce}
-        runningTasksCount={runningTasksCount}
-        focusBuildingId={focusBuildingId}
-        focusBuildingNonce={focusBuildingNonce}
-        showBuildingLabels={showBuildingLabels}
-        paused={Boolean(
-          drawerStationId ||
-            tasksDrawerOpen ||
-            previewZoomOpen ||
-            reportModalRequirementId ||
-            unlockModalOpen
+      <ErrorBoundary
+        scope="viewport"
+        renderFallback={({ error, reset }) => (
+          <Village2DFallback
+            reason="viewport-render-error"
+            detail={error.message}
+            snapshot={factorySnapshot}
+            runningTasksCount={runningTasksCount}
+            onSelectStation={openStationDrawer}
+            onSelectBackgroundTasks={() => setTasksDrawerOpen(true)}
+            onRetry3D={reset}
+          />
         )}
-        onSelectStation={openStationDrawer}
-        onSelectBackgroundTasks={() => setTasksDrawerOpen(true)}
-        onSwitchMode={handleSwitchMode}
-        onUserOrbitStart={handleUserOrbitStart}
-        onCelebrationComplete={() => setCelebratingDeliveredRunId(null)}
-      />
+      >
+        <VillageViewport
+          snapshot={factorySnapshot}
+          repoFullName={selectedRepo.fullName}
+          factoryMode={factoryMode}
+          atmospherePreset={atmospherePreset}
+          cameraPreset={cameraPreset}
+          cameraPresetNonce={cameraPresetNonce}
+          runningTasksCount={runningTasksCount}
+          focusBuildingId={focusBuildingId}
+          focusBuildingNonce={focusBuildingNonce}
+          showBuildingLabels={showBuildingLabels}
+          paused={Boolean(
+            drawerStationId ||
+              tasksDrawerOpen ||
+              previewZoomOpen ||
+              reportModalRequirementId ||
+              unlockModalOpen
+          )}
+          onSelectStation={openStationDrawer}
+          onSelectBackgroundTasks={() => setTasksDrawerOpen(true)}
+          onSwitchMode={handleSwitchMode}
+          onUserOrbitStart={handleUserOrbitStart}
+          onCelebrationComplete={() => setCelebratingDeliveredRunId(null)}
+        />
+      </ErrorBoundary>
 
       {/* =====================================================================
           COLLAPSIBLE BOTTOM-CENTER CAMERA, SEASON & DEPARTMENT CONTROL DOCK
