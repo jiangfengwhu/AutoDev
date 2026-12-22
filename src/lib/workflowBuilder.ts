@@ -80,7 +80,120 @@ export const AUTODEV_E2E_VAULT_PREFIX = '.autodev-e2e-vault';
 export const AUTODEV_VPS_CAPS_PATH = '.autodev-vps-capabilities.json';
 export const AUTODEV_LIVE_LOG_ISSUE_TITLE = '[AutoDev] Live AGY Execution Stream';
 
+export class WorkflowDispatchValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WorkflowDispatchValidationError';
+  }
+}
+
+const ALLOWED_ACTOR_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
+const GIT_BRANCH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,254}$/;
+const WORKER_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
+const AGY_MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/;
+const PR_NUMBER_RE = /^[1-9][0-9]{0,9}$/;
+const E2E_TEST_PATH_RE = /^[a-zA-Z0-9._][a-zA-Z0-9._/-]{0,254}$/;
+const VALID_AGY_MODES: ReadonlySet<string> = new Set(AGY_AGENT_MODES.map((m) => m.id));
+
+export function validateAllowedActor(allowedActor: string): string {
+  if (typeof allowedActor !== 'string' || !ALLOWED_ACTOR_RE.test(allowedActor)) {
+    throw new WorkflowDispatchValidationError(
+      'Invalid allowedActor: must be a valid GitHub username matching ^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$'
+    );
+  }
+  return allowedActor;
+}
+
+export function validateGitBranchName(branch: unknown, fieldName: string = 'branch'): string {
+  if (
+    typeof branch !== 'string' ||
+    !GIT_BRANCH_RE.test(branch) ||
+    branch.includes('..') ||
+    branch.includes('//') ||
+    branch.includes('/.') ||
+    branch.endsWith('/') ||
+    branch.endsWith('.') ||
+    branch.endsWith('.lock')
+  ) {
+    throw new WorkflowDispatchValidationError(
+      `Invalid ${fieldName}: must be a valid git branch name without whitespace, shell metacharacters, leading '-', or '..'`
+    );
+  }
+  return branch;
+}
+
+export function validateWorkerName(workerName?: unknown): string {
+  if (workerName === undefined || workerName === null || workerName === '') {
+    return '';
+  }
+  if (typeof workerName !== 'string' || !WORKER_NAME_RE.test(workerName)) {
+    throw new WorkflowDispatchValidationError(
+      'Invalid workerName: must match ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$ or be empty'
+    );
+  }
+  return workerName;
+}
+
+export function validateAgyModel(agyModel?: unknown): string {
+  if (agyModel === undefined || agyModel === null || agyModel === '') {
+    return '';
+  }
+  if (typeof agyModel !== 'string' || !AGY_MODEL_RE.test(agyModel) || agyModel.includes('..')) {
+    throw new WorkflowDispatchValidationError(
+      'Invalid agyModel: must match ^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$ without ".."'
+    );
+  }
+  return agyModel;
+}
+
+export function validateAgyMode(agyMode?: unknown): string {
+  if (agyMode === undefined || agyMode === null || agyMode === '') {
+    return '';
+  }
+  if (typeof agyMode !== 'string' || !VALID_AGY_MODES.has(agyMode)) {
+    throw new WorkflowDispatchValidationError(
+      `Invalid agyMode: must be one of ${Array.from(VALID_AGY_MODES).join(', ')}`
+    );
+  }
+  return agyMode;
+}
+
+export function validatePrNumber(prNumber?: unknown): number | undefined {
+  if (prNumber === undefined || prNumber === null || prNumber === '') {
+    return undefined;
+  }
+  if (typeof prNumber === 'number') {
+    if (Number.isInteger(prNumber) && prNumber > 0 && prNumber <= 9999999999) {
+      return prNumber;
+    }
+    throw new WorkflowDispatchValidationError('Invalid prNumber: must be a positive integer');
+  }
+  if (typeof prNumber === 'string' && PR_NUMBER_RE.test(prNumber)) {
+    return Number(prNumber);
+  }
+  throw new WorkflowDispatchValidationError('Invalid prNumber: must be a positive integer');
+}
+
+export function validateE2eTestPath(e2eTestPath?: unknown): string {
+  if (e2eTestPath === undefined || e2eTestPath === null || e2eTestPath === '') {
+    return '';
+  }
+  if (
+    typeof e2eTestPath !== 'string' ||
+    !E2E_TEST_PATH_RE.test(e2eTestPath) ||
+    e2eTestPath.includes('..') ||
+    e2eTestPath.includes('//') ||
+    e2eTestPath.endsWith('/')
+  ) {
+    throw new WorkflowDispatchValidationError(
+      'Invalid e2eTestPath: must be a safe relative file path without "..", leading "/", leading "-", or shell metacharacters'
+    );
+  }
+  return e2eTestPath;
+}
+
 export function buildAgyRunnerWorkflowYaml(allowedActor: string = 'jiangfengwhu'): string {
+  const safeActor = validateAllowedActor(allowedActor);
   return `name: AutoDev AGY Coding Runner
 
 on:
@@ -152,7 +265,7 @@ jobs:
   agy-implement:
     # Security guard: only allow repo owner to trigger execution on the VPS self-hosted runner
     if: >-
-      github.actor == '${allowedActor}' &&
+      github.actor == '${safeActor}' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'pull_request' && github.event.label.name == 'autodev:run'))
     runs-on: [self-hosted, linux, x64, vps-agy]
@@ -161,18 +274,29 @@ jobs:
     steps:
       - name: Resolve Target Branch & Model Settings
         id: target
+        env:
+          INPUT_PR_BRANCH: \${{ inputs.pr_branch || github.head_ref }}
+          INPUT_AGY_MODEL: \${{ inputs.agy_model || '${DEFAULT_AGY_CODING_MODEL}' }}
+          INPUT_AGY_MODE: \${{ inputs.agy_mode || '${DEFAULT_AGY_MODE}' }}
+          INPUT_PR_NUMBER: \${{ inputs.pr_number || github.event.pull_request.number || '' }}
+          INPUT_E2E_PATH: \${{ inputs.e2e_test_path || '' }}
         shell: bash
         run: |
-          BRANCH="\${{ inputs.pr_branch || github.head_ref }}"
-          MODEL="\${{ inputs.agy_model || '${DEFAULT_AGY_CODING_MODEL}' }}"
-          MODE="\${{ inputs.agy_mode || '${DEFAULT_AGY_MODE}' }}"
-          PR_NUM="\${{ inputs.pr_number || github.event.pull_request.number || '' }}"
-          E2E_PATH="\${{ inputs.e2e_test_path || '' }}"
-          echo "branch=\${BRANCH}" >> "\$GITHUB_OUTPUT"
-          echo "model=\${MODEL}" >> "\$GITHUB_OUTPUT"
-          echo "mode=\${MODE}" >> "\$GITHUB_OUTPUT"
-          echo "pr_number=\${PR_NUM}" >> "\$GITHUB_OUTPUT"
-          echo "e2e_test_path=\${E2E_PATH}" >> "\$GITHUB_OUTPUT"
+          write_output() {
+            local key="\$1"
+            local val="\$2"
+            local delim="AUTODEV_OUT_\$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \\n')"
+            {
+              printf '%s<<%s\\n' "\$key" "\$delim"
+              printf '%s\\n' "\$val"
+              printf '%s\\n' "\$delim"
+            } >> "\$GITHUB_OUTPUT"
+          }
+          write_output "branch" "\${INPUT_PR_BRANCH}"
+          write_output "model" "\${INPUT_AGY_MODEL}"
+          write_output "mode" "\${INPUT_AGY_MODE}"
+          write_output "pr_number" "\${INPUT_PR_NUMBER}"
+          write_output "e2e_test_path" "\${INPUT_E2E_PATH}"
 
       - name: Checkout PR Branch
         uses: actions/checkout@v7
@@ -184,6 +308,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          TARGET_REPO: \${{ github.repository }}
         run: |
           export PATH="\$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
           echo "Workspace CWD: \$(pwd)"
@@ -201,7 +326,7 @@ jobs:
           git config user.name "AutoDev AGY Runner"
           git config user.email "autodev-runner@users.noreply.github.com"
           if [ -n "\${GH_TOKEN}" ]; then
-            git remote set-url origin "https://x-access-token:\${GH_TOKEN}@github.com/\${{ github.repository }}.git"
+            git remote set-url origin "https://x-access-token:\${GH_TOKEN}@github.com/\${TARGET_REPO}.git"
           fi
 
           if [ -f "package.json" ] && [ ! -d "node_modules" ]; then
@@ -1227,31 +1352,51 @@ jobs:
         if: always() && steps.target.outputs.pr_number != ''
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          VERIFIED_COMPLETE: \${{ steps.agy.outputs.verified_complete }}
+          RESOLVED_MODEL: \${{ steps.agy.outputs.resolved_model || steps.target.outputs.model }}
+          TARGET_MODE: \${{ steps.target.outputs.mode }}
+          COMMIT_SHA: \${{ steps.agy.outputs.commit_sha }}
+          REPAIR_ROUNDS: \${{ steps.agy.outputs.repair_rounds || 0 }}
+          PASSED_COUNT: \${{ steps.agy.outputs.passed_count }}
+          FAILED_COUNT: \${{ steps.agy.outputs.failed_count }}
+          AGY_EXIT: \${{ steps.agy.outputs.agy_exit }}
+          TARGET_PR_NUM: \${{ steps.target.outputs.pr_number }}
         shell: bash
         run: |
-          if [ "\${{ steps.agy.outputs.verified_complete }}" = "true" ]; then
-            cat > /tmp/autodev-pr-summary.md <<'COMMENT_EOF'
-          ### AutoDev VPS AGY 编码完成 · 自动化 E2E 验收通过
-          - Model: \`\${{ steps.agy.outputs.resolved_model || steps.target.outputs.model }}\` · Mode: \`\${{ steps.target.outputs.mode }}\`
-          - Commit: \`\${{ steps.agy.outputs.commit_sha }}\` · 自动修复返工轮次：\${{ steps.agy.outputs.repair_rounds || 0 }}
-          - E2E 验收校验：\${{ steps.agy.outputs.passed_count }} 项通过 / \${{ steps.agy.outputs.failed_count }} 项失败
-          - 请前往 AutoDev Studio「验收签批部」进行人工验收与一键发布。
+          node <<'COMMENT_EOF'
+          const fs = require('fs');
+          const verifiedComplete = process.env.VERIFIED_COMPLETE === 'true';
+          const resolvedModel = process.env.RESOLVED_MODEL || '';
+          const targetMode = process.env.TARGET_MODE || '';
+          const commitSha = process.env.COMMIT_SHA || '';
+          const repairRounds = process.env.REPAIR_ROUNDS || '0';
+          const passedCount = process.env.PASSED_COUNT || '';
+          const failedCount = process.env.FAILED_COUNT || '';
+          const agyExit = process.env.AGY_EXIT || '';
+          const lines = verifiedComplete
+            ? [
+                '### AutoDev VPS AGY 编码完成 · 自动化 E2E 验收通过',
+                '- Model: \`' + resolvedModel + '\` · Mode: \`' + targetMode + '\`',
+                '- Commit: \`' + commitSha + '\` · 自动修复返工轮次：' + repairRounds,
+                '- E2E 验收校验：' + passedCount + ' 项通过 / ' + failedCount + ' 项失败',
+                '- 请前往 AutoDev Studio「验收签批部」进行人工验收与一键发布。',
+              ]
+            : [
+                '### AutoDev VPS AGY 执行结束 · E2E 校验仍有待修复项',
+                '- Model: \`' + resolvedModel + '\` · Mode: \`' + targetMode + '\`',
+                '- Commit: \`' + commitSha + '\` · AGY Exit: \`' + agyExit + '\` · 已自动返工修复：' + repairRounds + ' 轮',
+                '- E2E 验收校验：' + passedCount + ' 项通过 / ' + failedCount + ' 项失败',
+                '- 完整结构化测试报告已同步至 AutoDev Studio「质检进化圣殿 (RSI)」。',
+              ];
+          fs.writeFileSync('/tmp/autodev-pr-summary.md', lines.join('\\n') + '\\n', 'utf8');
           COMMENT_EOF
-          else
-            cat > /tmp/autodev-pr-summary.md <<'COMMENT_EOF'
-          ### AutoDev VPS AGY 执行结束 · E2E 校验仍有待修复项
-          - Model: \`\${{ steps.agy.outputs.resolved_model || steps.target.outputs.model }}\` · Mode: \`\${{ steps.target.outputs.mode }}\`
-          - Commit: \`\${{ steps.agy.outputs.commit_sha }}\` · AGY Exit: \`\${{ steps.agy.outputs.agy_exit }}\` · 已自动返工修复：\${{ steps.agy.outputs.repair_rounds || 0 }} 轮
-          - E2E 验收校验：\${{ steps.agy.outputs.passed_count }} 项通过 / \${{ steps.agy.outputs.failed_count }} 项失败
-          - 完整结构化测试报告已同步至 AutoDev Studio「质检进化圣殿 (RSI)」。
-          COMMENT_EOF
-          fi
-          gh pr comment "\${{ steps.target.outputs.pr_number }}" --body-file /tmp/autodev-pr-summary.md || true
+          gh pr comment "\${TARGET_PR_NUM}" --body-file /tmp/autodev-pr-summary.md || true
           rm -f /tmp/autodev-pr-summary.md
 `;
 }
 
 export function buildCloudflareDeployWorkflowYaml(allowedActor: string = 'jiangfengwhu'): string {
+  const safeActor = validateAllowedActor(allowedActor);
   return `name: AutoDev Cloudflare Workers Deploy
 
 on:
@@ -1284,7 +1429,7 @@ concurrency:
 
 jobs:
   deploy-cloudflare:
-    if: github.actor == '${allowedActor}'
+    if: github.actor == '${safeActor}'
     runs-on: [self-hosted, linux, x64, vps-agy]
     timeout-minutes: 15
 
@@ -1298,15 +1443,17 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TARGET_BRANCH: \${{ inputs.target_branch || github.ref_name }}
+          TARGET_REPO: \${{ github.repository }}
         shell: bash
         run: |
           if [ -z "\${CLOUDFLARE_API_TOKEN}" ] || [ -z "\${CLOUDFLARE_ACCOUNT_ID}" ]; then
             echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID in GitHub Repository Secrets."
-            echo "Please configure both secrets at: https://github.com/\${{ github.repository }}/settings/secrets/actions"
+            echo "Please configure both secrets at: https://github.com/\${TARGET_REPO}/settings/secrets/actions"
             exit 1
           fi
           if [ ! -f "wrangler.toml" ] && [ ! -f "wrangler.jsonc" ] && [ ! -f "wrangler.json" ]; then
-            echo "::error::No wrangler.toml / wrangler.jsonc found on branch \${{ inputs.target_branch || github.ref_name }}."
+            echo "::error::No wrangler.toml / wrangler.jsonc found on branch \${TARGET_BRANCH}."
             exit 1
           fi
 
@@ -1385,10 +1532,11 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WORKER_NAME: \${{ inputs.worker_name }}
         shell: bash
         run: |
-          if [ -n "\${{ inputs.worker_name }}" ]; then
-            npx --yes wrangler deploy --name "\${{ inputs.worker_name }}"
+          if [ -n "\${WORKER_NAME}" ]; then
+            npx --yes wrangler deploy --name "\${WORKER_NAME}"
           else
             npx --yes wrangler deploy
           fi
@@ -1396,6 +1544,7 @@ jobs:
 }
 
 export function buildAgyPlanWorkflowYaml(allowedActor: string = 'jiangfengwhu'): string {
+  const safeActor = validateAllowedActor(allowedActor);
   return `name: AutoDev AGY Plan Pipeline
 
 on:
@@ -1437,7 +1586,7 @@ concurrency:
 
 jobs:
   agy-plan:
-    if: github.actor == '${allowedActor}'
+    if: github.actor == '${safeActor}'
     runs-on: [self-hosted, linux, x64, vps-agy]
     timeout-minutes: 90
 
@@ -2208,6 +2357,7 @@ jobs:
 }
 
 export function buildDailyFeedbackCronWorkflowYaml(allowedActor: string = 'jiangfengwhu'): string {
+  const safeActor = validateAllowedActor(allowedActor);
   return `name: AutoDev Daily Feedback Triage
 
 on:
@@ -2223,7 +2373,7 @@ concurrency:
 jobs:
   trigger-daily-triage:
     runs-on: ubuntu-latest
-    if: github.event_name == 'schedule' || github.actor == '${allowedActor}'
+    if: github.event_name == 'schedule' || github.actor == '${safeActor}'
     steps:
       - name: Trigger AutoDev Studio Daily Feedback Triage
         env:

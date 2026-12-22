@@ -158,6 +158,13 @@ import {
   AGY_AGENT_MODES,
   AGY_AVAILABLE_MODELS,
   FIXED_TARGET_REPO,
+  WorkflowDispatchValidationError,
+  validateAgyMode,
+  validateAgyModel,
+  validateE2eTestPath,
+  validateGitBranchName,
+  validatePrNumber,
+  validateWorkerName,
 } from './src/lib/workflowBuilder.ts';
 import {
   getFeishuAppBaseUrl,
@@ -2069,11 +2076,19 @@ async function startServer() {
         res.status(400).json({ error: '无效的目标仓库标识（owner/repo）' });
         return;
       }
-      const cleanBranch = String(prBranch || '').trim();
-      if (!cleanBranch) {
+      if (prBranch === undefined || prBranch === null || prBranch === '') {
         res.status(400).json({ error: '请先选择要交由 VPS AGY 执行的目标分支（如 autodev/feat-*）' });
         return;
       }
+      const cleanBranch = validateGitBranchName(prBranch, 'prBranch');
+      const validatedPrNumber = validatePrNumber(prNumber);
+      const validatedE2eTestPath = validateE2eTestPath(e2eTestPath);
+      const validatedAgyModel = validateAgyModel(agyModel);
+      const validatedAgyMode = validateAgyMode(agyMode);
+      const validatedBaseBranch =
+        baseBranch === undefined || baseBranch === null || baseBranch === ''
+          ? undefined
+          : validateGitBranchName(baseBranch, 'baseBranch');
 
       // Sync latest active RSI coding guidelines into target PR branch before VPS AGY runs
       const rsiGuidelinesMd = buildRsiGuidelinesMarkdown(listAllRsiRules());
@@ -2100,17 +2115,18 @@ async function startServer() {
         forceFresh: forceFreshSession === true,
       });
 
+      const resolvedPrNumber = validatedPrNumber ?? linkedRun?.draftPr?.prNumber;
       const result = await dispatchAgyWorkflow({
         owner: parsed.owner,
         repo: parsed.name,
         prBranch: cleanBranch,
-        prNumber: prNumber ? Number(prNumber) : linkedRun?.draftPr?.prNumber,
+        prNumber: resolvedPrNumber,
         runId: runId ? String(runId) : linkedRun?.id,
-        e2eTestPath: e2eTestPath ? String(e2eTestPath) : linkedRun?.draftPr?.e2eTestPath,
+        e2eTestPath: validatedE2eTestPath || linkedRun?.draftPr?.e2eTestPath || '',
         revisionNote: revisionNote ? String(revisionNote) : undefined,
-        agyModel: agyModel ? String(agyModel) : undefined,
-        agyMode: agyMode ? String(agyMode) : undefined,
-        baseBranch: baseBranch ? String(baseBranch) : linkedRun?.defaultBranch || 'main',
+        agyModel: validatedAgyModel || undefined,
+        agyMode: validatedAgyMode || undefined,
+        baseBranch: validatedBaseBranch || linkedRun?.defaultBranch || 'main',
         sessionMode: sessionPolicy.mode,
         resumeSessionId: sessionPolicy.resumeSessionId,
       });
@@ -2126,7 +2142,7 @@ async function startServer() {
         runId: linkedRun?.id || (runId ? String(runId) : undefined),
         prdTitle: linkedRun?.prdTitle,
         branch: cleanBranch,
-        prNumber: prNumber ? Number(prNumber) : linkedRun?.draftPr?.prNumber,
+        prNumber: resolvedPrNumber,
         detail: `派发 VPS AGY 在分支 ${cleanBranch} 执行编码（模型：${result.model} · 模式：${result.mode}）`,
       });
 
@@ -2135,7 +2151,7 @@ async function startServer() {
         repo: parsed.name,
         repoFullName: parsed.fullName,
         prBranch: cleanBranch,
-        prNumber: prNumber ? Number(prNumber) : linkedRun?.draftPr?.prNumber,
+        prNumber: resolvedPrNumber,
         prUrl: linkedRun?.draftPr?.prUrl,
         runId: linkedRun?.id || (runId ? String(runId) : undefined),
         prdTitle: linkedRun?.prdTitle || cleanBranch,
@@ -2149,6 +2165,10 @@ async function startServer() {
         sessionReason: sessionPolicy.reason,
       });
     } catch (err) {
+      if (err instanceof WorkflowDispatchValidationError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
       res.status(502).json({
         error: err instanceof Error ? err.message : '触发 VPS AGY Workflow 失败',
       });
@@ -2165,12 +2185,22 @@ async function startServer() {
         return;
       }
 
+      const validatedBaseBranch =
+        baseBranch === undefined || baseBranch === null || baseBranch === ''
+          ? undefined
+          : validateGitBranchName(baseBranch, 'baseBranch');
+      const validatedTargetBranch =
+        targetBranch === undefined || targetBranch === null || targetBranch === ''
+          ? undefined
+          : validateGitBranchName(targetBranch, 'targetBranch');
+      const validatedWorkerName = validateWorkerName(workerName);
+
       const result = await dispatchCloudflareDeployWorkflow({
         owner: parsed.owner,
         repo: parsed.name,
-        targetBranch: targetBranch ? String(targetBranch) : undefined,
-        workerName: workerName ? String(workerName) : undefined,
-        baseBranch: baseBranch ? String(baseBranch) : undefined,
+        targetBranch: validatedTargetBranch,
+        workerName: validatedWorkerName,
+        baseBranch: validatedBaseBranch,
       });
 
       appendAuditLog({
@@ -2183,6 +2213,10 @@ async function startServer() {
 
       res.json(result);
     } catch (err) {
+      if (err instanceof WorkflowDispatchValidationError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
       res.status(502).json({
         error: err instanceof Error ? err.message : '触发 Cloudflare Workers 部署失败',
       });
