@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { AnalysisJob, BackgroundTask, NavSectionId } from '../types/autodev';
 import { FACTORY_STATIONS, type FactoryStationId } from '../lib/factoryPipelineState';
+import { ModalDialog } from './ui/ModalDialog';
 
 interface BackgroundTasksPanelProps {
   open: boolean;
@@ -55,17 +56,6 @@ export function BackgroundTasksPanel({
 }: BackgroundTasksPanelProps) {
   const [filter, setFilter] = useState<QueueFilter>('all');
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
-
   const runningCount =
     tasks.filter((t) => t.status === 'running').length +
     (runningAnalysisJob?.status === 'running' ? 1 : 0);
@@ -79,29 +69,18 @@ export function BackgroundTasksPanel({
     runningAnalysisJob?.status === 'running' &&
     (filter === 'all' || filter === 'running');
 
-  if (!open) return null;
-
   return (
-    <div
-      data-testid="background-tasks-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label="车间后台作业队列"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5"
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      testId="background-tasks-modal"
+      title="车间后台作业队列"
+      zIndexClassName="z-50"
+      overlayClassName="bg-[#0F172A]/22"
+      containerClassName="p-3 sm:p-5"
+      contentClassName="village-pavilion-enter cleanroom-glass-shell relative flex flex-col w-full max-w-[880px] h-[78vh] max-h-[720px] rounded-[24px] overflow-hidden"
     >
-      {/* Translucent Cleanroom scrim */}
-      <div
-        className="absolute inset-0 bg-[#0F172A]/22"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-
-      {/* Sleek Frosted-White Cleanroom Glass Modal */}
-      <div
-        className="village-pavilion-enter cleanroom-glass-shell relative z-10 flex flex-col w-full max-w-[880px] h-[78vh] max-h-[720px] rounded-[24px] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Minimal Title + Close Bar */}
+      {/* Minimal Title + Close Bar */}
         <header className="shrink-0 flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#E2E8F0]/85 bg-white/84">
           <div className="flex items-center gap-2.5 min-w-0">
             <h2 className="text-[15px] font-bold text-[#0F172A] tracking-tight">
@@ -295,7 +274,6 @@ export function BackgroundTasksPanel({
             </button>
           </div>
         </footer>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }
