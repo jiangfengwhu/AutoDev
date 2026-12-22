@@ -2663,35 +2663,84 @@ test('computeClockHandAngles maps local time to clockwise Three.js Z-rotations f
   );
 });
 
-test('editAuthService verifies default scrypt passcode, issues/revokes Bearer tokens, enforces rate limits, and honors AUTODEV_EDIT_PASSWORD override', async () => {
+test('editAuthService fails closed when unconfigured, verifies stored scrypt and AUTODEV_EDIT_PASSWORD, issues/revokes Bearer tokens, and enforces rate limits', async () => {
+  const crypto = await import('crypto');
+  const fs = await import('fs');
+  const path = await import('path');
   const {
+    changeEditPassword,
     checkUnlockRateLimit,
     clearUnlockFailures,
     extractBearerToken,
     getEditAuthMeta,
     issueEditSessionToken,
     recordUnlockFailure,
+    reloadEditAuthFromDisk,
     revokeEditSessionToken,
     verifyEditPassword,
     verifyEditSessionToken,
   } = await import('../../server/editAuthService.ts');
 
+  const dataDir = path.join(process.cwd(), '.autodev-data');
+  const authStoreFile = path.join(dataDir, 'edit-auth-v1.json');
+  const dataDirExisted = fs.existsSync(dataDir);
+  const prevAuthFile = fs.existsSync(authStoreFile) ? fs.readFileSync(authStoreFile, 'utf-8') : null;
   const prevEnv = process.env.AUTODEV_EDIT_PASSWORD;
+
   try {
     delete process.env.AUTODEV_EDIT_PASSWORD;
+    if (fs.existsSync(authStoreFile)) {
+      fs.unlinkSync(authStoreFile);
+    }
+    reloadEditAuthFromDisk();
 
-    // Default passcode verifies via precomputed salted scrypt hash; wrong/empty passcodes fail
-    const defaultPasscode = ['admin', 'admin'].join('&');
-    assert.equal(verifyEditPassword(defaultPasscode), true);
+    // Unconfigured: fails closed in read-only mode
+    assert.equal(getEditAuthMeta().source, 'unconfigured');
+    assert.equal(getEditAuthMeta().canChangePassword, false);
+    assert.equal(verifyEditPassword('any-password'), false);
+    assert.equal(verifyEditPassword(''), false);
+    const unconfiguredChange = changeEditPassword('any-password', 'new-secret-99');
+    assert.equal(unconfiguredChange.ok, false);
+    if (!unconfiguredChange.ok) {
+      assert.equal(unconfiguredChange.statusCode, 503);
+    }
+
+    // Corrupted stored auth file also fails closed
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(authStoreFile, '{not-valid-json', 'utf-8');
+    reloadEditAuthFromDisk();
+    assert.equal(getEditAuthMeta().source, 'unconfigured');
+    assert.equal(getEditAuthMeta().canChangePassword, false);
+    assert.equal(verifyEditPassword('stored-secret-42'), false);
+
+    // Valid stored scrypt hash verifies and reports stored source
+    const salt = crypto.randomBytes(16).toString('hex');
+    const storedSecret = 'stored-secret-42';
+    const hash = crypto.scryptSync(storedSecret, salt, 64).toString('hex');
+    fs.writeFileSync(
+      authStoreFile,
+      JSON.stringify({
+        version: 1,
+        algorithm: 'scrypt',
+        salt,
+        hash,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      }),
+      'utf-8'
+    );
+    reloadEditAuthFromDisk();
+    assert.equal(getEditAuthMeta().source, 'stored');
+    assert.equal(getEditAuthMeta().canChangePassword, true);
+    assert.equal(verifyEditPassword(storedSecret), true);
     assert.equal(verifyEditPassword('wrong-password'), false);
     assert.equal(verifyEditPassword(''), false);
 
-    // Env var override takes priority over default/stored hash
+    // Env var override takes priority over stored hash
     process.env.AUTODEV_EDIT_PASSWORD = 'custom-prod-secret-99';
     assert.equal(getEditAuthMeta().source, 'env');
     assert.equal(getEditAuthMeta().canChangePassword, false);
     assert.equal(verifyEditPassword('custom-prod-secret-99'), true);
-    assert.equal(verifyEditPassword(defaultPasscode), false);
+    assert.equal(verifyEditPassword(storedSecret), false);
     delete process.env.AUTODEV_EDIT_PASSWORD;
 
     // Session token issue -> verify -> extractBearer -> revoke -> rejected
@@ -2725,6 +2774,18 @@ test('editAuthService verifies default scrypt passcode, issues/revokes Bearer to
     } else {
       process.env.AUTODEV_EDIT_PASSWORD = prevEnv;
     }
+    if (prevAuthFile !== null) {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(authStoreFile, prevAuthFile, 'utf-8');
+    } else {
+      if (fs.existsSync(authStoreFile)) {
+        fs.unlinkSync(authStoreFile);
+      }
+      if (!dataDirExisted && fs.existsSync(dataDir) && fs.readdirSync(dataDir).length === 0) {
+        fs.rmdirSync(dataDir);
+      }
+    }
+    reloadEditAuthFromDisk();
   }
 });
 

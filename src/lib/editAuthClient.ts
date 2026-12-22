@@ -1,5 +1,5 @@
 export interface EditAuthMeta {
-  source: 'env' | 'stored' | 'default';
+  source: 'env' | 'stored' | 'unconfigured';
   canChangePassword: boolean;
   envVarName: 'AUTODEV_EDIT_PASSWORD';
   updatedAt: string | null;
