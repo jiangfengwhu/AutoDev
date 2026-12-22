@@ -20,6 +20,7 @@ import {
 } from '../src/lib/rsiEngine.ts';
 import {
   applyIncidentAttribution,
+  applyRsiSyncBatch,
   getIncidentById,
   getRsiState,
   listAllRsiRules,
@@ -28,10 +29,13 @@ import {
   recordIncident,
   replaceConsolidatedRsiRules,
   setRsiLastSyncedAt,
-  upsertTestReport,
+  type RecordIncidentInput,
 } from './rsiStore.ts';
 import type { TokenUsageSummary } from '../src/types/autodev.ts';
-import { attachAgySessionToRun, attachCodingOutputToRun } from './runStore.ts';
+import {
+  applyRunSyncUpdatesBatch,
+  type RunSyncUpdateInput,
+} from './runStore.ts';
 import {
   getGitHubActionRunDetail,
   listGitHubActionRuns,
@@ -865,9 +869,9 @@ export async function syncRepoTestReportsAndFailures(
   );
 
   const completedRuns = actionsRes.runs.filter((r) => r.status === 'completed').slice(0, 15);
-  let syncedReportsCount = 0;
-  let newIncidentsCount = 0;
-  const newlyCreatedIncidentIds: string[] = [];
+  const pendingRunUpdates: RunSyncUpdateInput[] = [];
+  const pendingReports: TestExecutionReport[] = [];
+  const pendingIncidents: RecordIncidentInput[] = [];
 
   for (const run of completedRuns) {
     // Check if we already synced a rich report for this run
@@ -927,46 +931,44 @@ export async function syncRepoTestReportsAndFailures(
           tokenUsage: remoteJson.tokenUsage,
         };
 
+        const runUpdate: RunSyncUpdateInput = {
+          params: {
+            runId: remoteJson.runId || undefined,
+            branchName: remoteJson.branch || run.headBranch,
+          },
+        };
         if (remoteJson.agyExitCode !== undefined || remoteJson.agySessionId) {
-          attachAgySessionToRun(
-            {
-              runId: remoteJson.runId || undefined,
-              branchName: remoteJson.branch || run.headBranch,
-            },
-            {
-              sessionId: remoteJson.agySessionId || undefined,
-              branchName: remoteJson.branch || run.headBranch,
-              actionsRunId: run.id,
-              exitCode:
-                typeof remoteJson.agyExitCode === 'number'
-                  ? remoteJson.agyExitCode
-                  : run.conclusion === 'success'
-                    ? 0
-                    : 1,
-              reused: Boolean(remoteJson.agySessionReused),
-              consecutiveReuseCount: 0,
-              updatedAt: remoteJson.executedAt || run.updatedAt || run.createdAt,
-            }
-          );
+          runUpdate.agySession = {
+            sessionId: remoteJson.agySessionId || undefined,
+            branchName: remoteJson.branch || run.headBranch,
+            actionsRunId: run.id,
+            exitCode:
+              typeof remoteJson.agyExitCode === 'number'
+                ? remoteJson.agyExitCode
+                : run.conclusion === 'success'
+                  ? 0
+                  : 1,
+            reused: Boolean(remoteJson.agySessionReused),
+            consecutiveReuseCount: 0,
+            updatedAt: remoteJson.executedAt || run.updatedAt || run.createdAt,
+          };
         }
 
         if (remoteJson.codingFinalOutput && remoteJson.codingFinalOutput.trim()) {
-          attachCodingOutputToRun(
-            {
-              runId: remoteJson.runId || undefined,
-              branchName: remoteJson.branch || run.headBranch,
-            },
-            {
-              content: remoteJson.codingFinalOutput.trim(),
-              commitSha: remoteJson.commitSha,
-              model: remoteJson.model,
-              actionsRunId: run.id,
-              actionsUrl: remoteJson.actionsUrl || run.htmlUrl,
-              repairRounds: remoteJson.repairRounds,
-              capturedAt: remoteJson.executedAt || run.updatedAt || run.createdAt,
-              tokenUsage: remoteJson.tokenUsage,
-            }
-          );
+          runUpdate.codingOutput = {
+            content: remoteJson.codingFinalOutput.trim(),
+            commitSha: remoteJson.commitSha,
+            model: remoteJson.model,
+            actionsRunId: run.id,
+            actionsUrl: remoteJson.actionsUrl || run.htmlUrl,
+            repairRounds: remoteJson.repairRounds,
+            capturedAt: remoteJson.executedAt || run.updatedAt || run.createdAt,
+            tokenUsage: remoteJson.tokenUsage,
+          };
+        }
+
+        if (runUpdate.agySession || runUpdate.codingOutput) {
+          pendingRunUpdates.push(runUpdate);
         }
       }
     }
@@ -1023,8 +1025,7 @@ export async function syncRepoTestReportsAndFailures(
     }
 
     if (structuredReport) {
-      upsertTestReport(structuredReport);
-      syncedReportsCount += 1;
+      pendingReports.push(structuredReport);
 
       // Auto-capture real failures (excluding pure user cancellations unless there are failing tests)
       const isFailure =
@@ -1046,7 +1047,7 @@ export async function syncRepoTestReportsAndFailures(
                 ? 'deploy_error'
                 : 'ci_env_error';
 
-        const recorded = recordIncident({
+        pendingIncidents.push({
           sourceRefKey: `actions:${run.id}`,
           source,
           repoFullName,
@@ -1062,19 +1063,34 @@ export async function syncRepoTestReportsAndFailures(
           branch: run.headBranch,
           occurredAt: run.updatedAt || run.createdAt,
         });
-
-        if (recorded.created) {
-          newIncidentsCount += 1;
-          newlyCreatedIncidentIds.push(recorded.incident.id);
-        }
       }
     }
   }
 
-  // Auto-analyze up to autoAnalyzeLimit pending incidents (newest first)
+  // Persist all run updates and RSI state updates in a single batch per store
+  if (pendingRunUpdates.length > 0) {
+    applyRunSyncUpdatesBatch(pendingRunUpdates);
+  }
+
   const limit = options?.autoAnalyzeLimit ?? 3;
+  const shouldAutoAnalyze =
+    limit > 0 && Boolean(process.env.GEMINI_API_KEY?.trim() || isShushengConfigured());
+
+  const batchResult = applyRsiSyncBatch({
+    testReports: pendingReports,
+    incidents: pendingIncidents,
+    ...(shouldAutoAnalyze ? {} : { lastSyncedAt: new Date().toISOString() }),
+  });
+
+  const syncedReportsCount = batchResult.upsertedReports.length;
+  const newlyCreatedIncidentIds = batchResult.recordedIncidents
+    .filter((item) => item.created)
+    .map((item) => item.incident.id);
+  const newIncidentsCount = newlyCreatedIncidentIds.length;
+
+  // Auto-analyze up to autoAnalyzeLimit pending incidents (newest first)
   let analyzedCount = 0;
-  if (limit > 0 && (process.env.GEMINI_API_KEY?.trim() || isShushengConfigured())) {
+  if (shouldAutoAnalyze) {
     const latestState = getRsiState();
     const pendingIds = Array.from(
       new Set([
@@ -1093,9 +1109,9 @@ export async function syncRepoTestReportsAndFailures(
         // non-fatal, error persisted on incident
       }
     }
-  }
 
-  setRsiLastSyncedAt(new Date().toISOString());
+    setRsiLastSyncedAt(new Date().toISOString());
+  }
 
   return {
     syncedReportsCount,

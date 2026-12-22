@@ -7,18 +7,16 @@ import {
   type AuditLogCategory,
   type AuditLogEntry,
 } from '../src/lib/requirementsBoard.ts';
+import {
+  createLazyJsonSerializer,
+  scheduleJsonFileWrite,
+} from './asyncJsonStoreWriter.ts';
 import { scheduleGitHubStateSync } from './githubStateStore.ts';
 
 const DATA_DIR = path.join(process.cwd(), '.autodev-data');
 const AUDIT_LOG_FILE = path.join(DATA_DIR, 'audit-logs-v1.json');
 
 let logsCache: AuditLogEntry[] | null = null;
-
-function ensureDataDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-}
 
 function loadLogs(): AuditLogEntry[] {
   if (logsCache) return logsCache;
@@ -40,14 +38,10 @@ function loadLogs(): AuditLogEntry[] {
 
 function persistLogs(next: AuditLogEntry[], skipRemoteSync = false): void {
   logsCache = next;
-  try {
-    ensureDataDir();
-    fs.writeFileSync(AUDIT_LOG_FILE, JSON.stringify(next, null, 2), 'utf-8');
-  } catch {
-    // ignore disk errors
-  }
+  const serialize = createLazyJsonSerializer(next);
+  scheduleJsonFileWrite(AUDIT_LOG_FILE, serialize);
   if (!skipRemoteSync) {
-    scheduleGitHubStateSync('auditLogs', next);
+    scheduleGitHubStateSync('auditLogs', serialize);
   }
 }
 
@@ -60,7 +54,7 @@ export function listAuditLogs(): AuditLogEntry[] {
   return [...loadLogs()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
 }
 
-export function appendAuditLog(input: {
+export interface AppendAuditLogInput {
   category: AuditLogCategory;
   action: AuditActionType;
   label?: string;
@@ -73,9 +67,10 @@ export function appendAuditLog(input: {
   prNumber?: number;
   status?: 'success' | 'failed';
   detail: string;
-}): AuditLogEntry {
-  const current = loadLogs();
-  const entry: AuditLogEntry = {
+}
+
+function buildAuditLogEntry(input: AppendAuditLogInput): AuditLogEntry {
+  return {
     id: `aud-${crypto.randomBytes(4).toString('hex')}`,
     timestamp: new Date().toISOString(),
     category: input.category,
@@ -91,9 +86,23 @@ export function appendAuditLog(input: {
     status: input.status || 'success',
     detail: input.detail.slice(0, 600),
   };
+}
+
+export function appendAuditLog(input: AppendAuditLogInput): AuditLogEntry {
+  const current = loadLogs();
+  const entry = buildAuditLogEntry(input);
   const next = [entry, ...current].slice(0, 300);
   persistLogs(next);
   return entry;
+}
+
+export function appendAuditLogsBatch(inputs: AppendAuditLogInput[]): AuditLogEntry[] {
+  if (inputs.length === 0) return [];
+  const current = loadLogs();
+  const created = inputs.map((input) => buildAuditLogEntry(input));
+  const next = [...created.slice().reverse(), ...current].slice(0, 300);
+  persistLogs(next);
+  return created;
 }
 
 export function clearAllAuditLogs(): number {

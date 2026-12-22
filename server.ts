@@ -27,6 +27,7 @@ import {
   syncAgyWorkflowFile,
   wipeRepoCodeToScratch,
 } from './server/githubService.ts';
+import { flushAllLocalStores } from './server/asyncJsonStoreWriter.ts';
 import {
   flushGitHubStateNow,
   forcePushAllLocalStateToGitHub,
@@ -4372,9 +4373,12 @@ async function startServer() {
     });
   });
 
-  // Flush any pending dirty state to GitHub `autodev-state` on graceful shutdown
+  // Flush any pending local writes and dirty state to GitHub `autodev-state` on graceful shutdown
   const handleGracefulShutdown = () => {
-    void flushGitHubStateNow('shutdown').finally(() => process.exit(0));
+    void flushAllLocalStores()
+      .catch(() => {})
+      .then(() => flushGitHubStateNow('shutdown'))
+      .finally(() => process.exit(0));
   };
   process.once('SIGTERM', handleGracefulShutdown);
   process.once('SIGINT', handleGracefulShutdown);

@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { FIXED_TARGET_REPO } from '../src/lib/workflowBuilder.ts';
 import { parseRepoFullName } from '../src/lib/taskGraph.ts';
+import { cancelPendingLocalWrites } from './asyncJsonStoreWriter.ts';
 import { githubRequest } from './githubService.ts';
 
 export const AUTODEV_STATE_BRANCH = 'autodev-state';
@@ -78,7 +79,9 @@ export interface GitHubStatePersistenceStatus {
   coalescedWritesSaved: number;
 }
 
-const pendingPayloads = new Map<PersistedStateKey, string>();
+type PendingStatePayload = string | (() => string);
+
+const pendingPayloads = new Map<PersistedStateKey, PendingStatePayload>();
 const lastCommittedHashes = new Map<PersistedStateKey, string>();
 
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -94,6 +97,10 @@ let configuredRepoFullName: string = FIXED_TARGET_REPO.fullName;
 
 function sha256(content: string): string {
   return crypto.createHash('sha256').update(content, 'utf-8').digest('hex');
+}
+
+function resolveSerializedPayload(value: PendingStatePayload): string {
+  return typeof value === 'function' ? value() : value;
 }
 
 function ensureLocalDataDir(): void {
@@ -260,32 +267,45 @@ export async function hydrateGitHubStateStores(options?: {
       }
     }
 
-    ensureLocalDataDir();
-    const restoredKeys: PersistedStateKey[] = [];
-
     const keys = Object.keys(STATE_FILE_MAP) as PersistedStateKey[];
+    const decodedBlobs = (
+      await Promise.all(
+        keys.map(async (key) => {
+          const meta = STATE_FILE_MAP[key];
+          const blobSha = blobMap.get(meta.remotePath);
+          if (!blobSha) return null;
+
+          const blob = await githubRequest<{ content?: string; encoding?: string }>(
+            token,
+            `${repoPath}/git/blobs/${blobSha}`
+          );
+          if (!blob.content) return null;
+
+          const decoded =
+            blob.encoding === 'base64'
+              ? Buffer.from(blob.content.replace(/\n/g, ''), 'base64').toString('utf-8')
+              : blob.content;
+
+          // Validate JSON before overwriting local file
+          JSON.parse(decoded);
+
+          return {
+            key,
+            localPath: path.join(DATA_DIR, meta.localFile),
+            decoded,
+          };
+        })
+      )
+    ).filter((item): item is { key: PersistedStateKey; localPath: string; decoded: string } => item !== null);
+
+    // Cancel any queued local writes and wait for in-flight writes to settle before overwriting local files
+    await cancelPendingLocalWrites();
+    await fs.promises.mkdir(DATA_DIR, { recursive: true });
+
+    const restoredKeys: PersistedStateKey[] = [];
     await Promise.all(
-      keys.map(async (key) => {
-        const meta = STATE_FILE_MAP[key];
-        const blobSha = blobMap.get(meta.remotePath);
-        if (!blobSha) return;
-
-        const blob = await githubRequest<{ content?: string; encoding?: string }>(
-          token,
-          `${repoPath}/git/blobs/${blobSha}`
-        );
-        if (!blob.content) return;
-
-        const decoded =
-          blob.encoding === 'base64'
-            ? Buffer.from(blob.content.replace(/\n/g, ''), 'base64').toString('utf-8')
-            : blob.content;
-
-        // Validate JSON before overwriting local file
-        JSON.parse(decoded);
-
-        const localPath = path.join(DATA_DIR, meta.localFile);
-        fs.writeFileSync(localPath, decoded, 'utf-8');
+      decodedBlobs.map(async ({ key, localPath, decoded }) => {
+        await fs.promises.writeFile(localPath, decoded, 'utf-8');
         lastCommittedHashes.set(key, sha256(decoded));
         restoredKeys.push(key);
       })
@@ -320,21 +340,26 @@ export async function hydrateGitHubStateStores(options?: {
 
 /**
  * Queue a state file for coalesced, debounced atomic commit to `autodev-state`.
- * Skips redundant writes whose content SHA-256 matches the last committed snapshot.
+ * Accepts an already-serialized JSON string, a lazy serializer function, or a raw
+ * object. Defers JSON serialization and SHA-256 hashing until the debounced flush runs.
  */
-export function scheduleGitHubStateSync(key: PersistedStateKey, data: unknown): void {
+export function scheduleGitHubStateSync(
+  key: PersistedStateKey,
+  data: unknown | string | (() => string)
+): void {
   if (!process.env.GITHUB_TOKEN?.trim()) return;
-  const serialized = JSON.stringify(data, null, 2);
-  const digest = sha256(serialized);
 
-  if (lastCommittedHashes.get(key) === digest && !pendingPayloads.has(key)) {
-    return;
-  }
+  const pendingEntry: PendingStatePayload =
+    typeof data === 'function'
+      ? (data as () => string)
+      : typeof data === 'string'
+        ? data
+        : () => JSON.stringify(data, null, 2);
 
   if (pendingPayloads.has(key)) {
     coalescedWritesSaved += 1;
   }
-  pendingPayloads.set(key, serialized);
+  pendingPayloads.set(key, pendingEntry);
 
   if (flushTimer) {
     clearTimeout(flushTimer);
@@ -346,7 +371,7 @@ export function scheduleGitHubStateSync(key: PersistedStateKey, data: unknown): 
 }
 
 async function performAtomicCommit(
-  snapshotEntries: Array<[PersistedStateKey, string]>,
+  snapshotEntries: Array<[PersistedStateKey, PendingStatePayload]>,
   reason: string
 ): Promise<void> {
   const target = getRepoTarget();
@@ -355,17 +380,22 @@ async function performAtomicCommit(
   const { owner, repo, token } = target;
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
-  // Filter out entries that haven't actually changed since last commit
-  const changedEntries = snapshotEntries.filter(
-    ([key, content]) => lastCommittedHashes.get(key) !== sha256(content)
-  );
+  // Resolve serialized payloads and filter out entries that haven't actually changed since last commit
+  const changedEntries: Array<{ key: PersistedStateKey; content: string; digest: string }> = [];
+  for (const [key, pendingValue] of snapshotEntries) {
+    const content = resolveSerializedPayload(pendingValue);
+    const digest = sha256(content);
+    if (lastCommittedHashes.get(key) !== digest) {
+      changedEntries.push({ key, content, digest });
+    }
+  }
   if (changedEntries.length === 0) {
     return;
   }
 
   // Create blobs in parallel once (blobs are content-addressed so safe across retry)
   const blobEntries = await Promise.all(
-    changedEntries.map(async ([key, content]) => {
+    changedEntries.map(async ({ key, content, digest }) => {
       const blob = await githubRequest<{ sha: string }>(token, `${repoPath}/git/blobs`, {
         method: 'POST',
         body: JSON.stringify({
@@ -376,6 +406,7 @@ async function performAtomicCommit(
       return {
         key,
         content,
+        digest,
         remotePath: STATE_FILE_MAP[key].remotePath,
         blobSha: blob.sha,
       };
@@ -423,7 +454,7 @@ async function performAtomicCommit(
       );
 
       for (const item of blobEntries) {
-        lastCommittedHashes.set(item.key, sha256(item.content));
+        lastCommittedHashes.set(item.key, item.digest);
       }
       lastSyncedAt = new Date().toISOString();
       lastCommitSha = newCommit.sha;

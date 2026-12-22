@@ -20,18 +20,16 @@ import {
   normalizeRuleDedupeKey,
   selectActiveRsiRulesForStage,
 } from '../src/lib/rsiEngine.ts';
+import {
+  createLazyJsonSerializer,
+  scheduleJsonFileWrite,
+} from './asyncJsonStoreWriter.ts';
 import { scheduleGitHubStateSync } from './githubStateStore.ts';
 
 const DATA_DIR = path.join(process.cwd(), '.autodev-data');
 const RSI_STORE_FILE = path.join(DATA_DIR, 'rsi-state-v1.json');
 
 let stateCache: RsiPersistedState | null = null;
-
-function ensureDataDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-}
 
 function loadState(): RsiPersistedState {
   if (stateCache) return stateCache;
@@ -60,14 +58,10 @@ function loadState(): RsiPersistedState {
 
 function persistState(next: RsiPersistedState, skipRemoteSync = false): void {
   stateCache = next;
-  try {
-    ensureDataDir();
-    fs.writeFileSync(RSI_STORE_FILE, JSON.stringify(next, null, 2), 'utf-8');
-  } catch {
-    // ignore disk errors
-  }
+  const serialize = createLazyJsonSerializer(next);
+  scheduleJsonFileWrite(RSI_STORE_FILE, serialize);
   if (!skipRemoteSync) {
-    scheduleGitHubStateSync('rsi', next);
+    scheduleGitHubStateSync('rsi', serialize);
   }
 }
 
@@ -115,7 +109,7 @@ export function getIncidentById(incidentId: string): FailureIncident | undefined
   return loadState().incidents.find((i) => i.id === incidentId);
 }
 
-export function recordIncident(input: {
+export interface RecordIncidentInput {
   sourceRefKey: string;
   source: FailureIncidentSource;
   repoFullName: string;
@@ -127,14 +121,10 @@ export function recordIncident(input: {
   relatedActionsUrl?: string;
   branch?: string;
   occurredAt?: string;
-}): { incident: FailureIncident; created: boolean } {
-  const s = loadState();
-  const existing = s.incidents.find((i) => i.sourceRefKey === input.sourceRefKey);
-  if (existing) {
-    return { incident: existing, created: false };
-  }
+}
 
-  const incident: FailureIncident = {
+function buildFailureIncident(input: RecordIncidentInput): FailureIncident {
+  return {
     id: `inc-${crypto.randomBytes(4).toString('hex')}`,
     sourceRefKey: input.sourceRefKey,
     source: input.source,
@@ -149,10 +139,87 @@ export function recordIncident(input: {
     occurredAt: input.occurredAt || new Date().toISOString(),
     analysisStatus: 'pending',
   };
+}
 
+export function recordIncident(
+  input: RecordIncidentInput
+): { incident: FailureIncident; created: boolean } {
+  const s = loadState();
+  const existing = s.incidents.find((i) => i.sourceRefKey === input.sourceRefKey);
+  if (existing) {
+    return { incident: existing, created: false };
+  }
+
+  const incident = buildFailureIncident(input);
   const nextIncidents = [incident, ...s.incidents].slice(0, 100);
   persistState({ ...s, incidents: nextIncidents });
   return { incident, created: true };
+}
+
+export function applyRsiSyncBatch(input: {
+  testReports?: TestExecutionReport[];
+  incidents?: RecordIncidentInput[];
+  lastSyncedAt?: string;
+}): {
+  upsertedReports: TestExecutionReport[];
+  recordedIncidents: Array<{ incident: FailureIncident; created: boolean }>;
+} {
+  const reports = input.testReports ?? [];
+  const incidentInputs = input.incidents ?? [];
+  const hasLastSyncedAt = input.lastSyncedAt !== undefined;
+
+  if (reports.length === 0 && incidentInputs.length === 0 && !hasLastSyncedAt) {
+    return { upsertedReports: [], recordedIncidents: [] };
+  }
+
+  const s = loadState();
+  let nextReports = s.testReports;
+  let changed = false;
+
+  if (reports.length > 0) {
+    for (const report of reports) {
+      const filtered = nextReports.filter(
+        (r) => r.id !== report.id && !(report.actionsRunId && r.actionsRunId === report.actionsRunId)
+      );
+      nextReports = [report, ...filtered];
+    }
+    nextReports = nextReports
+      .sort((a, b) => Date.parse(b.executedAt) - Date.parse(a.executedAt))
+      .slice(0, 60);
+    changed = true;
+  }
+
+  let nextIncidents = s.incidents;
+  const recordedIncidents: Array<{ incident: FailureIncident; created: boolean }> = [];
+  for (const incInput of incidentInputs) {
+    const existing = nextIncidents.find((i) => i.sourceRefKey === incInput.sourceRefKey);
+    if (existing) {
+      recordedIncidents.push({ incident: existing, created: false });
+      continue;
+    }
+    const incident = buildFailureIncident(incInput);
+    nextIncidents = [incident, ...nextIncidents].slice(0, 100);
+    recordedIncidents.push({ incident, created: true });
+    changed = true;
+  }
+
+  if (hasLastSyncedAt) {
+    changed = true;
+  }
+
+  if (changed) {
+    persistState({
+      ...s,
+      testReports: nextReports,
+      incidents: nextIncidents,
+      ...(hasLastSyncedAt ? { lastSyncedAt: input.lastSyncedAt } : {}),
+    });
+  }
+
+  return {
+    upsertedReports: reports,
+    recordedIncidents,
+  };
 }
 
 export function markIncidentAnalyzing(incidentId: string): FailureIncident | null {

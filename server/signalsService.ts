@@ -22,6 +22,8 @@ import {
   type ProdErrorDecisionScores,
   type ProdErrorGroup,
   type SignalsDashboardPayload,
+  type ValidatedFeedbackInput,
+  type ValidatedProdErrorInput,
 } from '../src/lib/signalsEngine.ts';
 import { parseRepoFullName } from '../src/lib/taskGraph.ts';
 import { FIXED_TARGET_REPO } from '../src/lib/workflowBuilder.ts';
@@ -43,7 +45,11 @@ import {
   createAndStartAnalysisJob,
   getRunningAnalysisJob,
 } from './analysisJobStore.ts';
-import { appendAuditLog } from './auditLogStore.ts';
+import {
+  appendAuditLog,
+  appendAuditLogsBatch,
+  type AppendAuditLogInput,
+} from './auditLogStore.ts';
 import { getFeishuAppBaseUrl, notifyFeishuStageEvent } from './feishuService.ts';
 import { getRunById, listRuns } from './runStore.ts';
 import {
@@ -58,11 +64,13 @@ import {
   listProdErrorGroups,
   markFeedbackStageReplied,
   recordFeedbackItem,
+  recordFeedbackItemsBatch,
   saveFeedbackBatch,
   saveProdErrorBatch,
   updateFeedbackRecord,
   updateProdErrorGroup,
   upsertProdErrorOccurrence,
+  upsertProdErrorOccurrencesBatch,
 } from './signalsStore.ts';
 import type { AnalysisJob, DraftPrResult, PipelineRun } from '../src/types/autodev.ts';
 import {
@@ -235,6 +243,9 @@ export async function pullUnsyncedSignalsFromAtdV1(params?: {
 
       const ackFeedbackIds: string[] = [];
       const ackErrorIds: string[] = [];
+      const validFeedbackInputs: ValidatedFeedbackInput[] = [];
+      const validErrorInputs: ValidatedProdErrorInput[] = [];
+      const auditLogsToAppend: AppendAuditLogInput[] = [];
       let pulledFeedback = 0;
       let pulledErrors = 0;
       let shouldScheduleBurst = false;
@@ -244,17 +255,26 @@ export async function pullUnsyncedSignalsFromAtdV1(params?: {
           const externalId = typeof item.id === 'string' ? item.id : '';
           const validated = validateFeedbackPayload(item);
           if (validated.ok) {
-            const record = recordFeedbackItem(FIXED_TARGET_REPO.fullName, validated.data);
-            pulledFeedback += 1;
-            appendAuditLog({
-              category: 'planning',
-              action: 'user_feedback_ingested',
-              actor: 'atd-v1 线上应用',
-              repoFullName: FIXED_TARGET_REPO.fullName,
-              detail: `拉取线上反馈 ${record.id}（路由 ${record.pageRoute || '/'}）：${record.content.slice(0, 60)}`,
-            });
+            validFeedbackInputs.push(validated.data);
           }
           if (externalId) ackFeedbackIds.push(externalId);
+        }
+      }
+
+      if (validFeedbackInputs.length > 0) {
+        const createdRecords = recordFeedbackItemsBatch(
+          FIXED_TARGET_REPO.fullName,
+          validFeedbackInputs
+        );
+        pulledFeedback = createdRecords.length;
+        for (const record of createdRecords) {
+          auditLogsToAppend.push({
+            category: 'planning',
+            action: 'user_feedback_ingested',
+            actor: 'atd-v1 线上应用',
+            repoFullName: FIXED_TARGET_REPO.fullName,
+            detail: `拉取线上反馈 ${record.id}（路由 ${record.pageRoute || '/'}）：${record.content.slice(0, 60)}`,
+          });
         }
       }
 
@@ -263,24 +283,34 @@ export async function pullUnsyncedSignalsFromAtdV1(params?: {
           const externalId = typeof item.id === 'string' ? item.id : '';
           const validated = validateProdErrorPayload(item);
           if (validated.ok) {
-            const { group, isNew, reopened } = upsertProdErrorOccurrence(
-              FIXED_TARGET_REPO.fullName,
-              validated.data
-            );
-            pulledErrors += 1;
-            if (isNew || reopened || group.status === 'new') {
-              shouldScheduleBurst = true;
-            }
-            appendAuditLog({
-              category: 'execution',
-              action: isNew ? 'prod_error_new_fingerprint' : 'prod_error_occurrence_recorded',
-              actor: 'atd-v1 线上应用',
-              repoFullName: FIXED_TARGET_REPO.fullName,
-              detail: `${isNew ? '新报错指纹' : '重复报错累计'} ${group.fingerprint} (${group.source} ${group.route}) · ${group.errorName} · 共 ${group.occurrenceCount} 次`,
-            });
+            validErrorInputs.push(validated.data);
           }
           if (externalId) ackErrorIds.push(externalId);
         }
+      }
+
+      if (validErrorInputs.length > 0) {
+        const upsertedErrors = upsertProdErrorOccurrencesBatch(
+          FIXED_TARGET_REPO.fullName,
+          validErrorInputs
+        );
+        pulledErrors = upsertedErrors.length;
+        for (const { group, isNew, reopened } of upsertedErrors) {
+          if (isNew || reopened || group.status === 'new') {
+            shouldScheduleBurst = true;
+          }
+          auditLogsToAppend.push({
+            category: 'execution',
+            action: isNew ? 'prod_error_new_fingerprint' : 'prod_error_occurrence_recorded',
+            actor: 'atd-v1 线上应用',
+            repoFullName: FIXED_TARGET_REPO.fullName,
+            detail: `${isNew ? '新报错指纹' : '重复报错累计'} ${group.fingerprint} (${group.source} ${group.route}) · ${group.errorName} · 共 ${group.occurrenceCount} 次`,
+          });
+        }
+      }
+
+      if (auditLogsToAppend.length > 0) {
+        appendAuditLogsBatch(auditLogsToAppend);
       }
 
       if (ackFeedbackIds.length > 0 || ackErrorIds.length > 0) {
