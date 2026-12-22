@@ -1224,6 +1224,12 @@ export async function ensureWorkflowsUpToDate(params: {
   repo: string;
   baseBranch?: string;
 }): Promise<{ synced: boolean; changed: boolean }> {
+  // Auto workflow sync disabled (2026-12-22): dispatch no longer commits
+  // generated workflow YAML to the target repo. Set
+  // AUTODEV_WORKFLOW_AUTOSYNC=1 to re-enable.
+  if (process.env.AUTODEV_WORKFLOW_AUTOSYNC !== '1') {
+    return { synced: false, changed: false };
+  }
   const token = process.env.GITHUB_TOKEN?.trim();
   if (!token) {
     return { synced: false, changed: false };
