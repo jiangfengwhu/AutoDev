@@ -9,20 +9,53 @@ import type {
   ToastItem,
 } from './types/autodev';
 import type { RsiSystemRule, TestExecutionReport } from './lib/rsiEngine';
-import { BackgroundTasksPanel } from './components/BackgroundTasksPanel';
-import { EnvironmentView } from './components/EnvironmentView';
-import { PrdWorkspaceView } from './components/PrdWorkspaceView';
-import { RequirementsBoardView } from './components/RequirementsBoardView';
-import { PipelineBoardView } from './components/PipelineBoardView';
-import { ApprovalView } from './components/ApprovalView';
-import { QualityRsiView, type QualityFocusTarget } from './components/QualityRsiView';
-import { RequirementReportModal } from './components/RequirementReportModal';
+import type { QualityFocusTarget } from './components/QualityRsiView';
+import { LazyBoundary, lazyNamed } from './components/LazyBoundary';
 import { ToastContainer } from './components/ToastContainer';
 import { DepartmentPavilionModal } from './components/village/DepartmentPavilionModal';
-import { EditUnlockModal } from './components/village/EditUnlockModal';
-import { PreviewZoomModal } from './components/cleanroom/PreviewZoomModal';
 import { VillageViewport } from './components/village/VillageViewport';
 import { VillageBottomDock } from './components/village/VillageBottomDock';
+
+const BackgroundTasksPanel = lazyNamed(
+  () => import('./components/BackgroundTasksPanel'),
+  'BackgroundTasksPanel'
+);
+const EnvironmentView = lazyNamed(
+  () => import('./components/EnvironmentView'),
+  'EnvironmentView'
+);
+const PrdWorkspaceView = lazyNamed(
+  () => import('./components/PrdWorkspaceView'),
+  'PrdWorkspaceView'
+);
+const RequirementsBoardView = lazyNamed(
+  () => import('./components/RequirementsBoardView'),
+  'RequirementsBoardView'
+);
+const PipelineBoardView = lazyNamed(
+  () => import('./components/PipelineBoardView'),
+  'PipelineBoardView'
+);
+const ApprovalView = lazyNamed(
+  () => import('./components/ApprovalView'),
+  'ApprovalView'
+);
+const QualityRsiView = lazyNamed(
+  () => import('./components/QualityRsiView'),
+  'QualityRsiView'
+);
+const RequirementReportModal = lazyNamed(
+  () => import('./components/RequirementReportModal'),
+  'RequirementReportModal'
+);
+const EditUnlockModal = lazyNamed(
+  () => import('./components/village/EditUnlockModal'),
+  'EditUnlockModal'
+);
+const PreviewZoomModal = lazyNamed(
+  () => import('./components/cleanroom/PreviewZoomModal'),
+  'PreviewZoomModal'
+);
 import type { AtmospherePresetId, CameraPresetId, VillageBuildingId } from './scene/villageConfig';
 import { FIXED_TARGET_REPO } from './lib/workflowBuilder';
 import { clearPrdDraft, loadPrdDraft } from './lib/prdDraftStorage';
@@ -1144,194 +1177,233 @@ export default function App() {
         }}
         onClose={() => setDrawerStationId(null)}
       >
-        {drawerStationId === 'ST-00' && (
-          <EnvironmentView
-            status={status}
-            loading={statusLoading}
-            error={statusError}
-            onRefresh={fetchIntegrationsStatus}
-            selectedRepo={selectedRepo}
-            onSelectRepo={handleSelectRepo}
-            onEnvironmentReset={handleEnvironmentReset}
-            onBackgroundTaskStarted={handleBackgroundTaskStarted}
-            onOpenSignalsTab={(tab) => {
-              setFocusedQualityTarget({
-                topSection: tab,
-                nonce: Date.now(),
-              });
-              openStationDrawer('ST-03');
-            }}
-            refreshNonce={refreshNonce}
-            onErrorToast={pushErrorToast}
-            onSuccessToast={pushSuccessToast}
-          />
-        )}
+        <LazyBoundary resetKey={drawerStationId} label="工作台模块" variant="inline">
+          {drawerStationId === 'ST-00' && (
+            <EnvironmentView
+              status={status}
+              loading={statusLoading}
+              error={statusError}
+              onRefresh={fetchIntegrationsStatus}
+              selectedRepo={selectedRepo}
+              onSelectRepo={handleSelectRepo}
+              onEnvironmentReset={handleEnvironmentReset}
+              onBackgroundTaskStarted={handleBackgroundTaskStarted}
+              onOpenSignalsTab={(tab) => {
+                setFocusedQualityTarget({
+                  topSection: tab,
+                  nonce: Date.now(),
+                });
+                openStationDrawer('ST-03');
+              }}
+              refreshNonce={refreshNonce}
+              onErrorToast={pushErrorToast}
+              onSuccessToast={pushSuccessToast}
+            />
+          )}
 
-        {drawerStationId === 'ST-01' && (
-          <PrdWorkspaceView
-            selectedRepo={selectedRepo}
-            activeRun={analysisJob === null ? null : activeRun}
-            analysisJob={analysisJob}
-            prdDraft={prdDraft}
-            draftSavedAt={draftSavedAt}
-            onDraftSavedAtChange={setDraftSavedAt}
-            onChangePrdDraft={handlePrdDraftChange}
-            onResetWorkspace={handleResetPrdWorkspace}
-            onJobStarted={handleJobStarted}
-            onRunUpdated={handleRunUpdated}
-            onBackgroundTaskStarted={handleBackgroundTaskStarted}
-            onClosePavilion={() => setDrawerStationId(null)}
-            onGoToEnvironment={() => openStationDrawer('ST-00')}
-            onGoToPipeline={() => openStationDrawer('ST-02')}
-            onGoToApproval={(runId) => {
-              setActiveRunId(runId);
-              openStationDrawer('ST-04');
-            }}
-            onErrorToast={pushErrorToast}
-            onSuccessToast={pushSuccessToast}
-          />
-        )}
+          {drawerStationId === 'ST-01' && (
+            <PrdWorkspaceView
+              selectedRepo={selectedRepo}
+              activeRun={analysisJob === null ? null : activeRun}
+              analysisJob={analysisJob}
+              prdDraft={prdDraft}
+              draftSavedAt={draftSavedAt}
+              onDraftSavedAtChange={setDraftSavedAt}
+              onChangePrdDraft={handlePrdDraftChange}
+              onResetWorkspace={handleResetPrdWorkspace}
+              onJobStarted={handleJobStarted}
+              onRunUpdated={handleRunUpdated}
+              onBackgroundTaskStarted={handleBackgroundTaskStarted}
+              onClosePavilion={() => setDrawerStationId(null)}
+              onGoToEnvironment={() => openStationDrawer('ST-00')}
+              onGoToPipeline={() => openStationDrawer('ST-02')}
+              onGoToApproval={(runId) => {
+                setActiveRunId(runId);
+                openStationDrawer('ST-04');
+              }}
+              onErrorToast={pushErrorToast}
+              onSuccessToast={pushSuccessToast}
+            />
+          )}
 
-        {drawerStationId === 'ST-02' && (
-          <PipelineBoardView
-            runs={runs}
-            relatedJobs={analysisJobs}
-            selectedRunId={activeRunId}
-            onSelectRun={setActiveRunId}
-            cloudflareStatus={status?.cloudflare}
-            githubConnected={Boolean(status?.github.connected)}
-            isRequirementInProgress={isRequirementInProgress}
-            onGoToNewPrd={() => openStationDrawer('ST-01')}
-            onGoToApproval={(runId) => {
-              setActiveRunId(runId);
-              openStationDrawer('ST-04');
-            }}
-            onErrorToast={pushErrorToast}
-            onSuccessToast={pushSuccessToast}
-          />
-        )}
+          {drawerStationId === 'ST-02' && (
+            <PipelineBoardView
+              runs={runs}
+              relatedJobs={analysisJobs}
+              selectedRunId={activeRunId}
+              onSelectRun={setActiveRunId}
+              cloudflareStatus={status?.cloudflare}
+              githubConnected={Boolean(status?.github.connected)}
+              isRequirementInProgress={isRequirementInProgress}
+              onGoToNewPrd={() => openStationDrawer('ST-01')}
+              onGoToApproval={(runId) => {
+                setActiveRunId(runId);
+                openStationDrawer('ST-04');
+              }}
+              onErrorToast={pushErrorToast}
+              onSuccessToast={pushSuccessToast}
+            />
+          )}
 
-        {drawerStationId === 'ST-03' && (
-          <QualityRsiView
-            repoFullName={selectedRepo.fullName}
-            focusedTarget={focusedQualityTarget}
-            onClearFocusedTarget={handleClearFocusedQualityTarget}
-            activeTasks={backgroundTasks}
-            onBackgroundTaskStarted={handleBackgroundTaskStarted}
-            onOpenPrdWorkspace={(runId) => {
-              if (runId) setActiveRunId(runId);
-              void fetchRunsAndLatestJob();
-              openStationDrawer('ST-01');
-            }}
-            onClosePavilion={() => setDrawerStationId(null)}
-            refreshNonce={refreshNonce}
-            onErrorToast={pushErrorToast}
-            onSuccessToast={pushSuccessToast}
-          />
-        )}
+          {drawerStationId === 'ST-03' && (
+            <QualityRsiView
+              repoFullName={selectedRepo.fullName}
+              focusedTarget={focusedQualityTarget}
+              onClearFocusedTarget={handleClearFocusedQualityTarget}
+              activeTasks={backgroundTasks}
+              onBackgroundTaskStarted={handleBackgroundTaskStarted}
+              onOpenPrdWorkspace={(runId) => {
+                if (runId) setActiveRunId(runId);
+                void fetchRunsAndLatestJob();
+                openStationDrawer('ST-01');
+              }}
+              onClosePavilion={() => setDrawerStationId(null)}
+              refreshNonce={refreshNonce}
+              onErrorToast={pushErrorToast}
+              onSuccessToast={pushSuccessToast}
+            />
+          )}
 
-        {drawerStationId === 'ST-04' && (
-          <ApprovalView
-            runs={runs}
-            selectedRunId={activeRunId}
-            onSelectRun={setActiveRunId}
-            onRunUpdated={handleRunUpdated}
-            onBackgroundTaskStarted={handleBackgroundTaskStarted}
-            onClosePavilion={() => setDrawerStationId(null)}
-            isRequirementInProgress={isRequirementInProgress}
-            onGoToNewPrd={() => openStationDrawer('ST-01')}
-            onGoToQuality={(target) => {
-              setFocusedQualityTarget({
-                reportId: target?.reportId,
-                actionsRunId: target?.actionsRunId,
-                nonce: Date.now(),
-              });
-              openStationDrawer('ST-03');
-            }}
-            onErrorToast={pushErrorToast}
-            onSuccessToast={pushSuccessToast}
-          />
-        )}
+          {drawerStationId === 'ST-04' && (
+            <ApprovalView
+              runs={runs}
+              selectedRunId={activeRunId}
+              onSelectRun={setActiveRunId}
+              onRunUpdated={handleRunUpdated}
+              onBackgroundTaskStarted={handleBackgroundTaskStarted}
+              onClosePavilion={() => setDrawerStationId(null)}
+              isRequirementInProgress={isRequirementInProgress}
+              onGoToNewPrd={() => openStationDrawer('ST-01')}
+              onGoToQuality={(target) => {
+                setFocusedQualityTarget({
+                  reportId: target?.reportId,
+                  actionsRunId: target?.actionsRunId,
+                  nonce: Date.now(),
+                });
+                openStationDrawer('ST-03');
+              }}
+              onErrorToast={pushErrorToast}
+              onSuccessToast={pushSuccessToast}
+            />
+          )}
 
-        {drawerStationId === 'ST-05' && (
-          <RequirementsBoardView
-            repoFullName={selectedRepo.fullName}
-            isRequirementInProgress={isRequirementInProgress}
-            refreshNonce={refreshNonce}
-            onGoToNewPrd={() => openStationDrawer('ST-01')}
-            onGoToPipeline={(runId) => {
-              setActiveRunId(runId);
-              openStationDrawer('ST-02');
-            }}
-            onGoToApproval={(runId) => {
-              setActiveRunId(runId);
-              openStationDrawer('ST-04');
-            }}
-            onBackgroundTaskStarted={handleBackgroundTaskStarted}
-            onRecordDeleted={handleRecordDeleted}
-            onSuccessToast={pushSuccessToast}
-            onErrorToast={pushErrorToast}
-          />
-        )}
+          {drawerStationId === 'ST-05' && (
+            <RequirementsBoardView
+              repoFullName={selectedRepo.fullName}
+              isRequirementInProgress={isRequirementInProgress}
+              refreshNonce={refreshNonce}
+              onGoToNewPrd={() => openStationDrawer('ST-01')}
+              onGoToPipeline={(runId) => {
+                setActiveRunId(runId);
+                openStationDrawer('ST-02');
+              }}
+              onGoToApproval={(runId) => {
+                setActiveRunId(runId);
+                openStationDrawer('ST-04');
+              }}
+              onBackgroundTaskStarted={handleBackgroundTaskStarted}
+              onRecordDeleted={handleRecordDeleted}
+              onSuccessToast={pushSuccessToast}
+              onErrorToast={pushErrorToast}
+            />
+          )}
+        </LazyBoundary>
       </DepartmentPavilionModal>
 
       {/* Preview Zoom Modal (ST-04) */}
-      <PreviewZoomModal
-        open={previewZoomOpen}
-        mode={factoryMode}
-        previewUrl={factorySnapshot.st04.previewUrl}
-        title={factorySnapshot.st04.previewTitle}
-        subtitle={factorySnapshot.st04.previewSubtitle}
-        prNumber={factorySnapshot.st04.prNumber}
-        onClose={() => setPreviewZoomOpen(false)}
-      />
+      {previewZoomOpen && (
+        <LazyBoundary
+          resetKey={previewZoomOpen}
+          label="预览弹窗"
+          variant="modal"
+          onDismiss={() => setPreviewZoomOpen(false)}
+        >
+          <PreviewZoomModal
+            open={previewZoomOpen}
+            mode={factoryMode}
+            previewUrl={factorySnapshot.st04.previewUrl}
+            title={factorySnapshot.st04.previewTitle}
+            subtitle={factorySnapshot.st04.previewSubtitle}
+            prNumber={factorySnapshot.st04.prNumber}
+            onClose={() => setPreviewZoomOpen(false)}
+          />
+        </LazyBoundary>
+      )}
 
       {/* Direct Full Requirement Report Modal (ST-05 1-Click) */}
       {reportModalRequirementId && (
-        <RequirementReportModal
-          requirementId={reportModalRequirementId}
-          onClose={() => setReportModalRequirementId(null)}
-          onSuccessToast={pushSuccessToast}
-          onErrorToast={pushErrorToast}
-        />
+        <LazyBoundary
+          resetKey={reportModalRequirementId}
+          label="需求报告"
+          variant="modal"
+          onDismiss={() => setReportModalRequirementId(null)}
+        >
+          <RequirementReportModal
+            requirementId={reportModalRequirementId}
+            onClose={() => setReportModalRequirementId(null)}
+            onSuccessToast={pushSuccessToast}
+            onErrorToast={pushErrorToast}
+          />
+        </LazyBoundary>
       )}
 
       {/* Detached Background Operations 3D Cleanroom Glass Modal */}
-      <BackgroundTasksPanel
-        open={tasksDrawerOpen}
-        onClose={() => setTasksDrawerOpen(false)}
-        tasks={backgroundTasks}
-        runningAnalysisJob={analysisJob}
-        repoFullName={selectedRepo.fullName}
-        onFocusOpsBuilding={() => {
-          setCameraPreset(null);
-          setFocusBuildingId('BG-OPS');
-          setFocusBuildingNonce((n) => n + 1);
-        }}
-        onNavigateToRoom={handleNavigateFromTasksDrawer}
-      />
+      {tasksDrawerOpen && (
+        <LazyBoundary
+          resetKey={tasksDrawerOpen}
+          label="后台作业队列"
+          variant="modal"
+          onDismiss={() => setTasksDrawerOpen(false)}
+        >
+          <BackgroundTasksPanel
+            open={tasksDrawerOpen}
+            onClose={() => setTasksDrawerOpen(false)}
+            tasks={backgroundTasks}
+            runningAnalysisJob={analysisJob}
+            repoFullName={selectedRepo.fullName}
+            onFocusOpsBuilding={() => {
+              setCameraPreset(null);
+              setFocusBuildingId('BG-OPS');
+              setFocusBuildingNonce((n) => n + 1);
+            }}
+            onNavigateToRoom={handleNavigateFromTasksDrawer}
+          />
+        </LazyBoundary>
+      )}
 
       {/* Password-Gated Edit Permission Modal */}
-      <EditUnlockModal
-        open={unlockModalOpen}
-        unlocked={isEditUnlocked}
-        reason={unlockReason}
-        meta={editAuthMeta}
-        onClose={() => {
-          setUnlockModalOpen(false);
-          setUnlockReason(null);
-        }}
-        onUnlocked={(meta) => {
-          setIsEditUnlocked(true);
-          setEditAuthMeta(meta);
-          setUnlockReason(null);
-        }}
-        onLocked={(meta) => {
-          setIsEditUnlocked(false);
-          if (meta) setEditAuthMeta(meta);
-        }}
-        onSuccessToast={pushSuccessToast}
-      />
+      {unlockModalOpen && (
+        <LazyBoundary
+          resetKey={unlockModalOpen}
+          label="编辑权限解锁"
+          variant="modal"
+          onDismiss={() => {
+            setUnlockModalOpen(false);
+            setUnlockReason(null);
+          }}
+        >
+          <EditUnlockModal
+            open={unlockModalOpen}
+            unlocked={isEditUnlocked}
+            reason={unlockReason}
+            meta={editAuthMeta}
+            onClose={() => {
+              setUnlockModalOpen(false);
+              setUnlockReason(null);
+            }}
+            onUnlocked={(meta) => {
+              setIsEditUnlocked(true);
+              setEditAuthMeta(meta);
+              setUnlockReason(null);
+            }}
+            onLocked={(meta) => {
+              setIsEditUnlocked(false);
+              if (meta) setEditAuthMeta(meta);
+            }}
+            onSuccessToast={pushSuccessToast}
+          />
+        </LazyBoundary>
+      )}
 
       {/* Cleanroom Toast Notifications */}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
