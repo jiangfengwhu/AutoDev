@@ -14,6 +14,10 @@ import type {
   QaSpecOutput,
   ReworkDispatchResult,
 } from '../src/types/autodev.ts';
+import {
+  createLazyJsonSerializer,
+  scheduleJsonFileWrite,
+} from './asyncJsonStoreWriter.ts';
 import { scheduleGitHubStateSync } from './githubStateStore.ts';
 
 const DATA_DIR = path.join(process.cwd(), '.autodev-data');
@@ -21,12 +25,6 @@ const STORE_FILE = path.join(DATA_DIR, 'runs-v1.json');
 const LEGACY_TMP_FILE = path.join(os.tmpdir(), 'autodev-studio-runs-v1.json');
 
 let runsCache: PipelineRun[] | null = null;
-
-function ensureDataDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-}
 
 function loadRunsFromDisk(): PipelineRun[] {
   if (runsCache !== null) {
@@ -58,14 +56,10 @@ function loadRunsFromDisk(): PipelineRun[] {
 
 function persistRuns(runs: PipelineRun[], skipRemoteSync = false): void {
   runsCache = runs;
-  try {
-    ensureDataDir();
-    fs.writeFileSync(STORE_FILE, JSON.stringify(runs, null, 2), 'utf-8');
-  } catch {
-    // Non-fatal if storage is read-only
-  }
+  const serialize = createLazyJsonSerializer(runs);
+  scheduleJsonFileWrite(STORE_FILE, serialize);
   if (!skipRemoteSync) {
-    scheduleGitHubStateSync('runs', runs);
+    scheduleGitHubStateSync('runs', serialize);
   }
 }
 
@@ -263,6 +257,86 @@ export function attachCodingOutputToRun(
   next[idx] = updatedRun;
   persistRuns(next);
   return updatedRun;
+}
+
+export interface RunSyncUpdateInput {
+  params: { runId?: string; branchName?: string };
+  agySession?: AgySessionSnapshot;
+  codingOutput?: CodingAgentOutputSnapshot;
+}
+
+export function applyRunSyncUpdatesBatch(updates: RunSyncUpdateInput[]): number {
+  if (updates.length === 0) return 0;
+  const existing = loadRunsFromDisk();
+  const next = [...existing];
+  let updatedCount = 0;
+
+  for (const update of updates) {
+    const idx = next.findIndex(
+      (r) =>
+        (update.params.runId && r.id === update.params.runId) ||
+        (update.params.branchName && r.draftPr?.branchName === update.params.branchName)
+    );
+    if (idx === -1) continue;
+
+    let currentRun = next[idx];
+    let runChanged = false;
+
+    if (update.agySession) {
+      const session = update.agySession;
+      const prev = currentRun.lastAgySession;
+      if (
+        !(
+          prev?.actionsRunId &&
+          session.actionsRunId &&
+          prev.actionsRunId > session.actionsRunId
+        )
+      ) {
+        const nextConsecutiveReuse =
+          session.exitCode !== 0
+            ? 0
+            : session.reused && prev && prev.branchName === session.branchName
+              ? prev.consecutiveReuseCount + 1
+              : 0;
+        currentRun = {
+          ...currentRun,
+          lastAgySession: {
+            ...session,
+            consecutiveReuseCount: nextConsecutiveReuse,
+          },
+        };
+        runChanged = true;
+      }
+    }
+
+    if (update.codingOutput) {
+      const output = update.codingOutput;
+      const prev = currentRun.latestCodingOutput;
+      if (
+        !(
+          prev?.actionsRunId &&
+          output.actionsRunId &&
+          prev.actionsRunId > output.actionsRunId
+        )
+      ) {
+        currentRun = {
+          ...currentRun,
+          latestCodingOutput: output,
+        };
+        runChanged = true;
+      }
+    }
+
+    if (runChanged) {
+      next[idx] = currentRun;
+      updatedCount += 1;
+    }
+  }
+
+  if (updatedCount > 0) {
+    persistRuns(next);
+  }
+  return updatedCount;
 }
 
 export function deleteRunById(runId: string): boolean {

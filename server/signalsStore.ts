@@ -15,6 +15,10 @@ import {
   type ValidatedFeedbackInput,
   type ValidatedProdErrorInput,
 } from '../src/lib/signalsEngine.ts';
+import {
+  createLazyJsonSerializer,
+  scheduleJsonFileWrite,
+} from './asyncJsonStoreWriter.ts';
 import { scheduleGitHubStateSync } from './githubStateStore.ts';
 
 interface FeedbackStoreFile {
@@ -41,12 +45,6 @@ let feedbackBatches: FeedbackTriageBatch[] = [];
 let errorGroups: ProdErrorGroup[] = [];
 let errorBatches: ProdErrorAutofixBatch[] = [];
 
-function ensureDataDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-}
-
 function readJsonFile<T>(filePath: string, fallback: T): T {
   try {
     if (fs.existsSync(filePath)) {
@@ -60,15 +58,6 @@ function readJsonFile<T>(filePath: string, fallback: T): T {
     // ignore corrupt local cache
   }
   return fallback;
-}
-
-function writeJsonFile(filePath: string, data: unknown): void {
-  try {
-    ensureDataDir();
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
-  } catch {
-    // non-fatal on read-only filesystem
-  }
 }
 
 function loadFeedbackFromDisk(): void {
@@ -88,8 +77,9 @@ function persistFeedback(): void {
     records: feedbackRecords.slice(0, MAX_FEEDBACK_RECORDS),
     batches: feedbackBatches.slice(0, MAX_FEEDBACK_BATCHES),
   };
-  writeJsonFile(FEEDBACK_FILE, payload);
-  scheduleGitHubStateSync('feedback', payload);
+  const serialize = createLazyJsonSerializer(payload);
+  scheduleJsonFileWrite(FEEDBACK_FILE, serialize);
+  scheduleGitHubStateSync('feedback', serialize);
 }
 
 function persistProdErrors(): void {
@@ -97,8 +87,9 @@ function persistProdErrors(): void {
     groups: errorGroups.slice(0, MAX_ERROR_GROUPS),
     batches: errorBatches.slice(0, MAX_ERROR_BATCHES),
   };
-  writeJsonFile(PROD_ERRORS_FILE, payload);
-  scheduleGitHubStateSync('prodErrors', payload);
+  const serialize = createLazyJsonSerializer(payload);
+  scheduleJsonFileWrite(PROD_ERRORS_FILE, serialize);
+  scheduleGitHubStateSync('prodErrors', serialize);
 }
 
 loadFeedbackFromDisk();
@@ -126,12 +117,12 @@ export function getFeedbackRecordById(id: string): FeedbackRecord | undefined {
   return feedbackRecords.find((r) => r.id === id);
 }
 
-export function recordFeedbackItem(
+function buildFeedbackRecord(
   repoFullName: string,
   input: ValidatedFeedbackInput
 ): FeedbackRecord {
   const now = new Date().toISOString();
-  const record: FeedbackRecord = {
+  return {
     id: `fb-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`,
     createdAt: now,
     updatedAt: now,
@@ -145,9 +136,30 @@ export function recordFeedbackItem(
     metadata: input.metadata,
     status: 'pending',
   };
+}
+
+export function recordFeedbackItem(
+  repoFullName: string,
+  input: ValidatedFeedbackInput
+): FeedbackRecord {
+  const record = buildFeedbackRecord(repoFullName, input);
   feedbackRecords = [record, ...feedbackRecords].slice(0, MAX_FEEDBACK_RECORDS);
   persistFeedback();
   return record;
+}
+
+export function recordFeedbackItemsBatch(
+  repoFullName: string,
+  inputs: ValidatedFeedbackInput[]
+): FeedbackRecord[] {
+  if (inputs.length === 0) return [];
+  const created = inputs.map((input) => buildFeedbackRecord(repoFullName, input));
+  feedbackRecords = [...created.slice().reverse(), ...feedbackRecords].slice(
+    0,
+    MAX_FEEDBACK_RECORDS
+  );
+  persistFeedback();
+  return created;
 }
 
 export function listFeedbackRecordsByRunId(runId: string): FeedbackRecord[] {
@@ -237,7 +249,8 @@ export function getProdErrorGroupByFingerprint(fingerprint: string): ProdErrorGr
   return errorGroups.find((g) => g.fingerprint === fingerprint);
 }
 
-export function upsertProdErrorOccurrence(
+function upsertProdErrorInList(
+  list: ProdErrorGroup[],
   repoFullName: string,
   input: ValidatedProdErrorInput
 ): {
@@ -255,9 +268,9 @@ export function upsertProdErrorOccurrence(
     route: input.route,
   });
 
-  const existingIdx = errorGroups.findIndex((g) => g.fingerprint === fp.fingerprint);
+  const existingIdx = list.findIndex((g) => g.fingerprint === fp.fingerprint);
   if (existingIdx >= 0) {
-    const existing = errorGroups[existingIdx];
+    const existing = list[existingIdx];
     let nextStatus: ProdErrorStatus = existing.status;
     let reopened = false;
 
@@ -282,9 +295,11 @@ export function upsertProdErrorOccurrence(
       updatedAt: nowIso,
     };
 
-    errorGroups.splice(existingIdx, 1);
-    errorGroups = [updated, ...errorGroups].slice(0, MAX_ERROR_GROUPS);
-    persistProdErrors();
+    list.splice(existingIdx, 1);
+    list.unshift(updated);
+    if (list.length > MAX_ERROR_GROUPS) {
+      list.length = MAX_ERROR_GROUPS;
+    }
     return { group: updated, isNew: false, reopened };
   }
 
@@ -310,9 +325,45 @@ export function upsertProdErrorOccurrence(
     updatedAt: nowIso,
   };
 
-  errorGroups = [created, ...errorGroups].slice(0, MAX_ERROR_GROUPS);
-  persistProdErrors();
+  list.unshift(created);
+  if (list.length > MAX_ERROR_GROUPS) {
+    list.length = MAX_ERROR_GROUPS;
+  }
   return { group: created, isNew: true, reopened: false };
+}
+
+export function upsertProdErrorOccurrence(
+  repoFullName: string,
+  input: ValidatedProdErrorInput
+): {
+  group: ProdErrorGroup;
+  isNew: boolean;
+  reopened: boolean;
+} {
+  const next = [...errorGroups];
+  const result = upsertProdErrorInList(next, repoFullName, input);
+  errorGroups = next;
+  persistProdErrors();
+  return result;
+}
+
+export function upsertProdErrorOccurrencesBatch(
+  repoFullName: string,
+  inputs: ValidatedProdErrorInput[]
+): Array<{
+  group: ProdErrorGroup;
+  isNew: boolean;
+  reopened: boolean;
+}> {
+  if (inputs.length === 0) return [];
+  const next = [...errorGroups];
+  const results: Array<{ group: ProdErrorGroup; isNew: boolean; reopened: boolean }> = [];
+  for (const input of inputs) {
+    results.push(upsertProdErrorInList(next, repoFullName, input));
+  }
+  errorGroups = next;
+  persistProdErrors();
+  return results;
 }
 
 export function updateProdErrorGroup(

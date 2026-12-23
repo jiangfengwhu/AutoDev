@@ -46,6 +46,10 @@ import { getRunById, saveRun, updateRunPlan } from './runStore.ts';
 import { formatRsiPromptBlock } from '../src/lib/rsiEngine.ts';
 import { listAllRsiRules, recordRulesAppliedForStage } from './rsiStore.ts';
 import { captureAndReflectIncident } from './rsiService.ts';
+import {
+  createLazyJsonSerializer,
+  scheduleJsonFileWrite,
+} from './asyncJsonStoreWriter.ts';
 import { scheduleGitHubStateSync } from './githubStateStore.ts';
 import { notifyFeishuStageEvent } from './feishuService.ts';
 
@@ -118,12 +122,6 @@ function finalizeRunForCompletedJob(
   };
   saveRun(run);
   return run;
-}
-
-function ensureDataDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
 }
 
 function createInitialSteps(): AgentStepState[] {
@@ -208,14 +206,10 @@ function loadJobs(): AnalysisJob[] {
 
 function persistJobs(jobs: AnalysisJob[], skipRemoteSync = false): void {
   jobsCache = jobs;
-  try {
-    ensureDataDir();
-    fs.writeFileSync(JOBS_FILE, JSON.stringify(jobs, null, 2), 'utf-8');
-  } catch {
-    // ignore disk errors
-  }
+  const serialize = createLazyJsonSerializer(jobs);
+  scheduleJsonFileWrite(JOBS_FILE, serialize);
   if (!skipRemoteSync) {
-    scheduleGitHubStateSync('jobs', jobs);
+    scheduleGitHubStateSync('jobs', serialize);
   }
 }
 
