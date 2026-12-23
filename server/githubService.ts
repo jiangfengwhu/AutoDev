@@ -27,6 +27,12 @@ import {
   buildAgyRunnerWorkflowYaml,
   buildCloudflareDeployWorkflowYaml,
   buildDailyFeedbackCronWorkflowYaml,
+  validateAgyMode,
+  validateAgyModel,
+  validateE2eTestPath,
+  validateGitBranchName,
+  validatePrNumber,
+  validateWorkerName,
 } from '../src/lib/workflowBuilder.ts';
 import { extractCleanAssistantChatFromComment } from '../src/lib/codingChatOutput.ts';
 
@@ -1545,25 +1551,29 @@ export async function dispatchAgyWorkflow(params: {
   sessionMode?: 'fresh' | 'resume';
   resumeSessionId?: string;
 }): Promise<{ dispatched: boolean; branch: string; model: string; mode: string; actionsUrl: string }> {
+  const {
+    owner,
+    repo,
+    runId,
+    revisionNote,
+    sessionMode,
+    resumeSessionId,
+  } = params;
+  const prBranch = validateGitBranchName(params.prBranch, 'prBranch');
+  const baseBranch =
+    params.baseBranch === undefined || params.baseBranch === ''
+      ? 'main'
+      : validateGitBranchName(params.baseBranch, 'baseBranch');
+  const agyModel = validateAgyModel(params.agyModel) || DEFAULT_AGY_CODING_MODEL;
+  const agyMode = validateAgyMode(params.agyMode) || DEFAULT_AGY_MODE;
+  const prNumber = validatePrNumber(params.prNumber);
+  const e2eTestPath = validateE2eTestPath(params.e2eTestPath);
+
   const token = process.env.GITHUB_TOKEN?.trim();
   if (!token) {
     throw new Error('服务端未配置 GITHUB_TOKEN，无法触发 GitHub Actions Workflow。');
   }
 
-  const {
-    owner,
-    repo,
-    prBranch,
-    prNumber,
-    runId,
-    e2eTestPath,
-    revisionNote,
-    sessionMode,
-    resumeSessionId,
-  } = params;
-  const agyModel = params.agyModel?.trim() || DEFAULT_AGY_CODING_MODEL;
-  const agyMode = params.agyMode?.trim() || DEFAULT_AGY_MODE;
-  const baseBranch = params.baseBranch?.trim() || 'main';
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
   // Auto-sync latest workflow YAML before dispatch (idempotent; skips commit if unchanged)
@@ -1640,14 +1650,22 @@ export async function dispatchCloudflareDeployWorkflow(params: {
   workerName?: string;
   baseBranch?: string;
 }): Promise<{ dispatched: boolean; targetBranch: string; actionsUrl: string }> {
+  const { owner, repo } = params;
+  const baseBranch =
+    params.baseBranch === undefined || params.baseBranch === ''
+      ? 'main'
+      : validateGitBranchName(params.baseBranch, 'baseBranch');
+  const targetBranch =
+    params.targetBranch === undefined || params.targetBranch === ''
+      ? baseBranch
+      : validateGitBranchName(params.targetBranch, 'targetBranch');
+  const workerName = validateWorkerName(params.workerName);
+
   const token = process.env.GITHUB_TOKEN?.trim();
   if (!token) {
     throw new Error('服务端未配置 GITHUB_TOKEN，无法触发 Cloudflare 自动部署 Workflow。');
   }
 
-  const { owner, repo, workerName } = params;
-  const baseBranch = params.baseBranch?.trim() || 'main';
-  const targetBranch = params.targetBranch?.trim() || baseBranch;
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
   // Auto-sync latest Cloudflare deploy workflow YAML before dispatch
@@ -1669,7 +1687,7 @@ export async function dispatchCloudflareDeployWorkflow(params: {
         ref: baseBranch,
         inputs: {
           target_branch: targetBranch,
-          worker_name: workerName?.trim() || '',
+          worker_name: workerName,
         },
       }),
     }
