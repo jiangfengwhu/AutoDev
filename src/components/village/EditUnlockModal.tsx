@@ -177,12 +177,14 @@ export function EditUnlockModal({
     }
   };
 
+  const isUnconfigured = meta?.source === 'unconfigured';
+
   const sourceLabel =
     meta?.source === 'env'
       ? '环境变量 AUTODEV_EDIT_PASSWORD 托管'
       : meta?.source === 'stored'
         ? '服务端自定义加密哈希（已同步状态分支）'
-        : '默认初始化密码哈希（建议配置环境变量或修改）';
+        : '未配置编辑密码（仅只读，请配置环境变量 AUTODEV_EDIT_PASSWORD）';
 
   return (
     <div
@@ -244,6 +246,23 @@ export function EditUnlockModal({
                 </div>
               )}
 
+              {isUnconfigured && (
+                <div
+                  role="alert"
+                  data-testid="edit-unlock-unconfigured"
+                  className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-[12px] text-[#92400E] flex items-start gap-2"
+                >
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-[#D97706]" />
+                  <span>
+                    服务端尚未配置编辑密码，当前处于只读保护模式。请在服务端环境变量中设置{' '}
+                    <code className="font-mono font-semibold text-[#78350F]">
+                      AUTODEV_EDIT_PASSWORD
+                    </code>{' '}
+                    （或预置服务端加密哈希文件）后再解锁编辑。
+                  </span>
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <label
                   htmlFor="edit-unlock-password"
@@ -258,19 +277,21 @@ export function EditUnlockModal({
                     data-testid="edit-password-input"
                     type={showPassword ? 'text' : 'password'}
                     autoComplete="current-password"
+                    disabled={isUnconfigured}
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
                       if (error) setError(null);
                     }}
-                    placeholder="请输入编辑密码…"
-                    className="w-full rounded-xl border border-[#CBD5E1] bg-white pl-3.5 pr-10 py-2.5 text-[13.5px] text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 focus:outline-none"
+                    placeholder={isUnconfigured ? '需先在服务端配置 AUTODEV_EDIT_PASSWORD' : '请输入编辑密码…'}
+                    className="w-full rounded-xl border border-[#CBD5E1] bg-white pl-3.5 pr-10 py-2.5 text-[13.5px] text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 focus:outline-none disabled:bg-[#F8FAFC] disabled:text-[#94A3B8] disabled:cursor-not-allowed"
                   />
                   <button
                     type="button"
+                    disabled={isUnconfigured}
                     onClick={() => setShowPassword((prev) => !prev)}
                     aria-label={showPassword ? '隐藏密码' : '显示密码'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -299,7 +320,7 @@ export function EditUnlockModal({
                 <button
                   type="submit"
                   data-testid="btn-submit-unlock"
-                  disabled={submitting || !password}
+                  disabled={submitting || !password || isUnconfigured}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-[12.5px] font-semibold text-white shadow-[0_8px_18px_-4px_rgba(37,99,235,0.42)] hover:bg-[#1D4ED8] disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   <Unlock className="h-3.5 w-3.5" />
@@ -423,7 +444,7 @@ export function EditUnlockModal({
           <div className="pt-2 border-t border-[#F1F5F9] text-[11px] text-[#64748B] leading-relaxed">
             安全存储策略：优先读取服务端环境变量{' '}
             <code className="font-mono text-[#334155]">AUTODEV_EDIT_PASSWORD</code>
-            ，未配置时以加盐 Scrypt 哈希保存于服务端状态分支，前端不存储明文密码。
+            ，未配置时默认保持只读锁定（fail-closed）；已预置服务端 Scrypt 哈希时支持在线修改，前端不存储明文密码。
           </div>
         </div>
       </div>

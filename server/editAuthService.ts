@@ -6,17 +6,11 @@ import { scheduleGitHubStateSync } from './githubStateStore.ts';
 const DATA_DIR = path.join(process.cwd(), '.autodev-data');
 const AUTH_STORE_FILE = path.join(DATA_DIR, 'edit-auth-v1.json');
 
-// Precomputed salted scrypt hash for the initial out-of-the-box passcode so no plaintext secret sits in code.
-// Production deployments should set process.env.AUTODEV_EDIT_PASSWORD (which always overrides this fallback).
-const DEFAULT_SCRYPT_SALT = 'autodev_edit_default_v1_9f4b2c7e1a8d';
-const DEFAULT_SCRYPT_HASH =
-  '0b7067f86a1c3fcbf0e95638a4239e3eb302df6a84c7dfeecce851f9df3cd4166d6168cbff81c3de3d800a19e52e89506cdc0628dd09a095a81117f8f4c65669';
-
 const TOKEN_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
 const RATE_LIMIT_MAX_FAILURES = 10;
 
-export type EditPasswordSource = 'env' | 'stored' | 'default';
+export type EditPasswordSource = 'env' | 'stored' | 'unconfigured';
 
 export interface StoredEditAuthRecord {
   version: 1;
@@ -133,8 +127,8 @@ export function getEditAuthMeta(): EditAuthMeta {
     };
   }
   return {
-    source: 'default',
-    canChangePassword: true,
+    source: 'unconfigured',
+    canChangePassword: false,
     envVarName: 'AUTODEV_EDIT_PASSWORD',
     updatedAt: null,
   };
@@ -152,7 +146,7 @@ export function verifyEditPassword(candidate: string): boolean {
   if (stored) {
     return verifyAgainstScrypt(candidate, stored.salt, stored.hash);
   }
-  return verifyAgainstScrypt(candidate, DEFAULT_SCRYPT_SALT, DEFAULT_SCRYPT_HASH);
+  return false;
 }
 
 export function changeEditPassword(
@@ -165,6 +159,13 @@ export function changeEditPassword(
       ok: false,
       statusCode: 400,
       error: '当前密码由环境变量 AUTODEV_EDIT_PASSWORD 托管，请在部署 Secrets / 环境变量中更新',
+    };
+  }
+  if (!loadStoredAuth()) {
+    return {
+      ok: false,
+      statusCode: 503,
+      error: '服务端尚未配置编辑密码，请先配置环境变量 AUTODEV_EDIT_PASSWORD 或预置服务端密码哈希',
     };
   }
   if (!verifyEditPassword(currentPassword)) {

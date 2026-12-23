@@ -275,6 +275,15 @@ async function startServer() {
       return;
     }
 
+    const authMeta = getEditAuthMeta();
+    if (authMeta.source === 'unconfigured') {
+      res.status(503).json({
+        error: '服务端尚未配置编辑密码，当前处于只读模式。请配置环境变量 AUTODEV_EDIT_PASSWORD 后重试',
+        code: 'AUTH_NOT_CONFIGURED',
+      });
+      return;
+    }
+
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!password) {
       res.status(400).json({ error: '请输入编辑解锁密码', code: 'EMPTY_PASSWORD' });
