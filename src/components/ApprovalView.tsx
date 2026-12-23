@@ -117,7 +117,8 @@ export function ApprovalView({
 
   const handleToggleCriterion = async (criterionId: string) => {
     if (!activeRun) return;
-    const nextSet = new Set(checkedSet);
+    const previousIds = [...(activeRun.checkedCriteriaIds ?? [])];
+    const nextSet = new Set(previousIds);
     if (nextSet.has(criterionId)) {
       nextSet.delete(criterionId);
     } else {
@@ -139,6 +140,7 @@ export function ApprovalView({
       const data = await res.json();
       if (data.run) onRunUpdated(data.run);
     } catch (err) {
+      onRunUpdated({ ...activeRun, checkedCriteriaIds: previousIds });
       onErrorToast(
         err instanceof Error ? err.message : '保存核验勾选状态失败',
         '同步失败'

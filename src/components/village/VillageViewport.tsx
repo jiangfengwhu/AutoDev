@@ -14,8 +14,14 @@ import type {
 } from '../../lib/factoryPipelineState';
 import {
   VillageSceneController,
+  WebGLUnavailableError,
   type VillageProjectedOverlay,
+  type VillageWebGLStatus,
 } from '../../scene/VillageSceneController';
+import {
+  Village2DFallback,
+  type VillageFallbackReason,
+} from './Village2DFallback';
 import type {
   AtmospherePresetId,
   CameraPresetId,
@@ -95,6 +101,9 @@ export function VillageViewport({
   const [overlay, setOverlay] = useState<VillageProjectedOverlay | null>(null);
   const [viewportSize, setViewportSize] = useState({ w: 1440, h: 900 });
   const [localClock, setLocalClock] = useState(() => formatLocalClockState(new Date()));
+  const [webglStatus, setWebglStatus] = useState<VillageWebGLStatus>('ready');
+  const [webglErrorReason, setWebglErrorReason] = useState<string | null>(null);
+  const [sceneRetryNonce, setSceneRetryNonce] = useState(0);
 
   const callbacksRef = useRef({
     onSelectStation,
@@ -126,37 +135,57 @@ export function VillageViewport({
     return () => window.clearInterval(id);
   }, []);
 
-  // Mount Three.js scene once
+  // Mount Three.js scene with WebGL guards and context-loss recovery
   useEffect(() => {
     const el = mountRef.current;
     if (!el) return;
 
-    const controller = new VillageSceneController(el, snapshot, {
-      onSelectBuilding: (stationId: FactoryStationId, buildingId: VillageBuildingId) => {
-        if (buildingId === 'BG-OPS') {
-          callbacksRef.current.onSelectBackgroundTasks();
-          return;
-        }
-        callbacksRef.current.onSelectStation(stationId);
-      },
-      onOverlayUpdate: (nextOverlay) => {
-        setOverlay(nextOverlay);
-      },
-      onUserOrbitStart: () => {
-        callbacksRef.current.onUserOrbitStart();
-      },
-      onCelebrationComplete: () => {
-        callbacksRef.current.onCelebrationComplete?.();
-      },
-    });
-    controllerRef.current = controller;
+    setWebglStatus('ready');
+    setWebglErrorReason(null);
+
+    let controller: VillageSceneController | null = null;
+    try {
+      controller = new VillageSceneController(el, snapshot, {
+        onSelectBuilding: (stationId: FactoryStationId, buildingId: VillageBuildingId) => {
+          if (buildingId === 'BG-OPS') {
+            callbacksRef.current.onSelectBackgroundTasks();
+            return;
+          }
+          callbacksRef.current.onSelectStation(stationId);
+        },
+        onOverlayUpdate: (nextOverlay) => {
+          setOverlay(nextOverlay);
+        },
+        onUserOrbitStart: () => {
+          callbacksRef.current.onUserOrbitStart();
+        },
+        onCelebrationComplete: () => {
+          callbacksRef.current.onCelebrationComplete?.();
+        },
+        onWebGLStatusChange: (status, reason) => {
+          setWebglStatus(status);
+          setWebglErrorReason(reason ?? null);
+        },
+      });
+      controllerRef.current = controller;
+    } catch (err) {
+      console.error('[VillageViewport] Failed to initialize 3D WebGL scene:', err);
+      const isUnavailable = err instanceof WebGLUnavailableError;
+      setWebglStatus(isUnavailable ? 'unavailable' : 'error');
+      setWebglErrorReason(
+        err instanceof Error ? err.message : '无法初始化 3D WebGL 场景'
+      );
+      setOverlay(null);
+      controllerRef.current = null;
+      return;
+    }
 
     return () => {
-      controller.dispose();
+      controller?.dispose();
       controllerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [sceneRetryNonce]);
 
   // Sync live snapshot & background running count into imperative controller
   useEffect(() => {
@@ -207,21 +236,45 @@ export function VillageViewport({
     return { x: clampedX, y: clampedY };
   })();
 
+  const fallbackReason: VillageFallbackReason | null =
+    webglStatus === 'unavailable'
+      ? 'webgl-unavailable'
+      : webglStatus === 'context-lost'
+        ? 'webgl-context-lost'
+        : webglStatus === 'error'
+          ? 'webgl-init-error'
+          : null;
+
   return (
     <div
       data-testid="village-viewport"
+      data-webgl-status={webglStatus}
       className="relative w-screen h-screen overflow-hidden select-none bg-[#B6DCF6]"
     >
       {/* Isolated WebGL Canvas Container */}
       <div
         ref={mountRef}
         data-testid="village-canvas-mount"
-        className="absolute inset-0 w-full h-full"
+        className={`absolute inset-0 w-full h-full ${fallbackReason ? 'invisible' : ''}`}
       />
+
+      {/* 2D Station Fallback Grid when WebGL is unavailable, errored, or context-lost */}
+      {fallbackReason && (
+        <Village2DFallback
+          reason={fallbackReason}
+          detail={webglErrorReason}
+          snapshot={snapshot}
+          runningTasksCount={runningTasksCount}
+          onSelectStation={onSelectStation}
+          onSelectBackgroundTasks={onSelectBackgroundTasks}
+          onRetry3D={() => setSceneRetryNonce((n) => n + 1)}
+        />
+      )}
 
       {/* =====================================================================
           3D-PROJECTED IN-WORLD DIEGETIC OVERLAYS (Parcels, Comic Burst, Terminal)
          ===================================================================== */}
+      {!fallbackReason && (
       <div className="pointer-events-none absolute inset-0 overflow-hidden z-10">
         {/* Clickable building nameplate + active working stage indicator */}
         {overlay?.stationTags.map((tag) => {
@@ -516,6 +569,7 @@ export function VillageViewport({
           </div>
         )}
       </div>
+      )}
 
       {/* Festive Launch Celebration Banner (auto-hides when celebration completes) */}
       {hud?.celebrationActive && (
