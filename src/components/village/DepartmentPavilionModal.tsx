@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode, type SyntheticEvent } from 'react';
+import type { ReactNode, SyntheticEvent } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -13,6 +13,7 @@ import {
   type FactoryPipelineSnapshot,
   type FactoryStationId,
 } from '../../lib/factoryPipelineState';
+import { ModalDialog } from '../ui/ModalDialog';
 
 interface DepartmentPavilionModalProps {
   stationId: FactoryStationId | null;
@@ -46,17 +47,6 @@ export function DepartmentPavilionModal({
   onClose,
   children,
 }: DepartmentPavilionModalProps) {
-  useEffect(() => {
-    if (!stationId) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stationId, onClose]);
-
   if (!stationId) return null;
 
   const meta = FACTORY_STATIONS[stationId];
@@ -92,23 +82,17 @@ export function DepartmentPavilionModal({
   };
 
   return (
-    <div
-      data-testid="department-pavilion-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${meta.title} 工作台`}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5"
+    <ModalDialog
+      open={true}
+      onClose={onClose}
+      testId="department-pavilion-modal"
+      ariaLabel={`${meta.title} 工作台`}
+      zIndexClassName="z-50"
+      overlayClassName="bg-[#0F172A]/22"
+      containerClassName="p-3 sm:p-5"
+      contentClassName="village-pavilion-enter cleanroom-glass-shell relative flex flex-col w-full max-w-[1200px] h-[88vh] max-h-[856px] rounded-[24px] overflow-hidden"
     >
-      {/* Translucent Cleanroom scrim */}
-      <div
-        className="absolute inset-0 bg-[#0F172A]/22"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-
-      {/* Sleek Frosted-White Cleanroom Glass Modal — directly shows operational workspace without 3D header clutter */}
-      <div className="village-pavilion-enter cleanroom-glass-shell relative z-10 flex flex-col w-full max-w-[1200px] h-[88vh] max-h-[856px] rounded-[24px] overflow-hidden">
-        {/* Floating minimal top-right close button */}
+      {/* Floating minimal top-right close button */}
         <button
           type="button"
           data-testid="pavilion-close"
@@ -248,7 +232,6 @@ export function DepartmentPavilionModal({
             </button>
           </div>
         </footer>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

@@ -15,6 +15,7 @@ import type { AiModelConfigPublicResponse } from '../lib/aiModelConfig';
 import type { ShushengIntegrationStatus } from '../types/autodev';
 import { apiFetch } from '../lib/editAuthClient';
 import { DEFAULT_AGY_CODING_MODEL, DEFAULT_AGY_PLAN_MODEL } from '../lib/workflowBuilder';
+import { ModalDialog } from './ui/ModalDialog';
 
 interface AiModelConfigModalProps {
   open: boolean;
@@ -95,8 +96,6 @@ export function AiModelConfigModal({
       void loadConfig();
     }
   }, [open, loadConfig]);
-
-  if (!open) return null;
 
   const handleProbeModels = async () => {
     setProbing(true);
@@ -242,19 +241,18 @@ export function AiModelConfigModal({
           : '当前未检测到环境变量或自定义 API Key';
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="ai-model-config-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
-      onClick={onClose}
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      testId="ai-model-config-modal"
+      title="AI 模型与备用容灾配置"
+      description="自定义控制面 Gemini 模型名称与 OpenAI 兼容备用容灾引擎（API Key 仅保存在服务端）。"
+      zIndexClassName="z-[60]"
+      overlayClassName="bg-black/50 backdrop-blur-[2px]"
+      containerClassName="p-4"
+      contentClassName="w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden rounded-lg border border-[#30363D] bg-[#161B22] shadow-2xl"
     >
-      <div
-        data-testid="ai-model-config-modal"
-        className="w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden rounded-lg border border-[#30363D] bg-[#161B22] shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
+      {/* Header */}
         <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#30363D]">
           <div className="min-w-0">
             <h2
@@ -568,7 +566,6 @@ export function AiModelConfigModal({
             </div>
           </form>
         )}
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

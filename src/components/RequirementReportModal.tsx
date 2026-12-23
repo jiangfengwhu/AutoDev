@@ -28,6 +28,7 @@ import type { TestExecutionReport } from '../lib/rsiEngine';
 import type { AuditLogEntry } from '../lib/requirementsBoard';
 import { formatTokenCount } from '../lib/overviewMetrics';
 import { MarkdownPreview } from './MarkdownPreview';
+import { ModalDialog } from './ui/ModalDialog';
 
 interface RequirementReportPayload {
   id: string;
@@ -245,14 +246,6 @@ export function RequirementReportModal({
     loadReport();
   }, [loadReport]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
   const markdownContent = useMemo(
     () => (report ? buildStandaloneMarkdownReport(report) : ''),
     [report]
@@ -313,19 +306,17 @@ export function RequirementReportModal({
   const combinedTokens = planTokens + codingTokens;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`完整需求报告：${title}`}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/35 backdrop-blur-[2px] p-3 sm:p-6"
-      onClick={onClose}
+    <ModalDialog
+      open={true}
+      onClose={onClose}
+      testId="requirement-report-dialog"
+      ariaLabel={`完整需求报告：${title}`}
+      zIndexClassName="z-[60]"
+      overlayClassName="bg-[#0F172A]/35 backdrop-blur-[2px]"
+      containerClassName="p-3 sm:p-6"
+      contentClassName="w-full max-w-[1060px] h-[86vh] max-h-[840px] flex flex-col rounded-xl border border-[#CBD5E1] bg-white shadow-2xl overflow-hidden"
     >
-      <div
-        data-testid="requirement-report-dialog"
-        className="w-full max-w-[1060px] h-[86vh] max-h-[840px] flex flex-col rounded-xl border border-[#CBD5E1] bg-white shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Top Modal Header (locked height across tab switches) */}
+      {/* Top Modal Header (locked height across tab switches) */}
         <div className="shrink-0 px-5 py-4 border-b border-[#E2E8F0] bg-[#F8FAFC] flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -920,7 +911,6 @@ export function RequirementReportModal({
             </>
           ) : null}
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

@@ -16,6 +16,7 @@ import {
   setEditAuthToken,
   type EditAuthMeta,
 } from '../../lib/editAuthClient';
+import { ModalDialog } from '../ui/ModalDialog';
 
 interface EditUnlockModalProps {
   open: boolean;
@@ -65,22 +66,8 @@ export function EditUnlockModal({
       setConfirmPassword('');
       setChangeError(null);
       setChangeSuccess(null);
-      return;
     }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    if (!unlocked) {
-      setTimeout(() => inputRef.current?.focus(), 40);
-    }
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, unlocked, onClose]);
-
-  if (!open) return null;
+  }, [open]);
 
   const handleUnlockSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -185,21 +172,23 @@ export function EditUnlockModal({
         : '默认初始化密码哈希（建议配置环境变量或修改）';
 
   return (
-    <div
-      data-testid="edit-unlock-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-label={unlocked ? '编辑权限管理' : '解锁编辑权限'}
-      className="fixed inset-0 z-[70] flex items-center justify-center p-4"
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      testId="edit-unlock-modal"
+      ariaLabel={unlocked ? '编辑权限管理' : '解锁编辑权限'}
+      description={
+        unlocked
+          ? '当前会话可执行全部规划、派发与配置变更'
+          : '当前为只读模式，需验证编辑密码后才能修改'
+      }
+      initialFocusRef={unlocked ? undefined : inputRef}
+      zIndexClassName="z-[70]"
+      overlayClassName="bg-[#0F172A]/32 backdrop-blur-[2px]"
+      containerClassName="p-4"
+      contentClassName="village-pavilion-enter cleanroom-glass-shell relative w-full max-w-[430px] rounded-[22px] overflow-hidden border border-white/85 bg-white/95 shadow-[0_28px_70px_-16px_rgba(15,23,42,0.34)]"
     >
-      <div
-        className="absolute inset-0 bg-[#0F172A]/32 backdrop-blur-[2px]"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-
-      <div className="village-pavilion-enter cleanroom-glass-shell relative z-10 w-full max-w-[430px] rounded-[22px] overflow-hidden border border-white/85 bg-white/95 shadow-[0_28px_70px_-16px_rgba(15,23,42,0.34)]">
-        {/* Header */}
+      {/* Header */}
         <div className="px-5 py-4 border-b border-[#E2E8F0] bg-[#F8FAFC]/90 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span
@@ -426,7 +415,6 @@ export function EditUnlockModal({
             ，未配置时以加盐 Scrypt 哈希保存于服务端状态分支，前端不存储明文密码。
           </div>
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }

@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
 import { CheckCircle2, ExternalLink, Globe, ShieldCheck, X } from 'lucide-react';
 import type { FactoryMode } from '../../lib/factoryPipelineState';
+import { ModalDialog } from '../ui/ModalDialog';
 
 interface PreviewZoomModalProps {
   open: boolean;
@@ -21,32 +21,20 @@ export function PreviewZoomModal({
   prNumber,
   onClose,
 }: PreviewZoomModalProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   const canRenderRealIframe = mode === 'real' && Boolean(previewUrl);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`预览放大：${title}`}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/35 backdrop-blur-[2px] p-4"
-      onClick={onClose}
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      testId="preview-zoom-modal"
+      ariaLabel={`预览放大：${title}`}
+      zIndexClassName="z-50"
+      overlayClassName="bg-[#0F172A]/35 backdrop-blur-[2px]"
+      containerClassName="p-4"
+      contentClassName="w-full max-w-[920px] max-h-[86vh] rounded-xl border border-[#CBD5E1] bg-white shadow-2xl overflow-hidden flex flex-col"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[920px] max-h-[86vh] rounded-xl border border-[#CBD5E1] bg-white shadow-2xl overflow-hidden flex flex-col"
-      >
-        <div className="px-4 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between gap-3">
+      <div className="px-4 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <Globe className="h-4 w-4 text-[#2563EB] shrink-0" />
             <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-[#0F172A] text-white shrink-0">
@@ -131,7 +119,6 @@ export function PreviewZoomModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }
