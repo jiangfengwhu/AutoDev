@@ -738,7 +738,8 @@
   .cleanroom-drawer-enter,
   .village-pavilion-enter,
   .cleanroom-float-3d,
-  .cleanroom-scan-sweep {
+  .cleanroom-scan-sweep,
+  .animate-ping {
     animation: none !important;
   }
   .cleanroom-station-card {

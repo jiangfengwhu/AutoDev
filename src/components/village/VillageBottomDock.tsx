@@ -10,6 +10,8 @@ import {
   EyeOff,
   FilePlus2,
   Grid2x2,
+  Keyboard,
+  KeyboardOff,
   Layers,
   Lock,
   Moon,
@@ -33,6 +35,7 @@ import type {
   CameraPresetId,
 } from '../../scene/villageConfig';
 import type { BrowserNotificationPermission } from '../../lib/browserNotifications';
+import { shouldToggleDockForKeyEvent } from '../../lib/villageA11y';
 
 interface VillageBottomDockProps {
   factoryMode: FactoryMode;
@@ -43,6 +46,8 @@ interface VillageBottomDockProps {
   demoPlaying: boolean;
   showBuildingLabels?: boolean;
   onToggleBuildingLabels?: () => void;
+  motionPaused?: boolean;
+  onToggleMotionPaused?: () => void;
   notificationPermission?: BrowserNotificationPermission;
   notificationsEnabled?: boolean;
   onToggleNotifications?: () => void;
@@ -96,6 +101,8 @@ export function VillageBottomDock({
   demoPlaying,
   showBuildingLabels = true,
   onToggleBuildingLabels,
+  motionPaused = false,
+  onToggleMotionPaused,
   notificationPermission = 'default',
   notificationsEnabled = false,
   onToggleNotifications,
@@ -112,24 +119,20 @@ export function VillageBottomDock({
 }: VillageBottomDockProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [stationsPopoverOpen, setStationsPopoverOpen] = useState(false);
+  const [dockShortcutEnabled, setDockShortcutEnabled] = useState(true);
 
-  // 'H' keyboard shortcut toggles HUD dock per threejs skill ergonomics
+  // 'Alt+H' modifier-guarded keyboard shortcut toggles HUD dock (WCAG 2.2 SC 2.1.4)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isTyping = Boolean(
-        target &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.tagName === 'SELECT')
-      );
-      if (!isTyping && (e.key === 'h' || e.key === 'H')) {
+      if (shouldToggleDockForKeyEvent(e, dockShortcutEnabled)) {
+        e.preventDefault();
+        setStationsPopoverOpen(false);
         setCollapsed((c) => !c);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [dockShortcutEnabled]);
 
   if (collapsed) {
     return (
@@ -410,13 +413,66 @@ export function VillageBottomDock({
 
           <button
             type="button"
+            data-testid="dock-toggle-motion"
+            aria-label={motionPaused ? '恢复 3D 场景动画' : '暂停 3D 场景动画'}
+            aria-pressed={motionPaused}
+            onClick={onToggleMotionPaused}
+            title={motionPaused ? '3D 场景动画已暂停（点击恢复）' : '暂停 3D 场景动画'}
+            className={`inline-flex h-7 w-7 items-center justify-center rounded-full border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
+              motionPaused
+                ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1D4ED8] hover:bg-[#DBEAFE]'
+                : 'border-[#CBD5E1] bg-white text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC]'
+            }`}
+          >
+            {motionPaused ? (
+              <Play className="h-3.5 w-3.5" />
+            ) : (
+              <Pause className="h-3.5 w-3.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            data-testid="dock-toggle-shortcut"
+            aria-label={
+              dockShortcutEnabled
+                ? '禁用控制栏快捷键 Alt+H'
+                : '启用控制栏快捷键 Alt+H'
+            }
+            aria-pressed={dockShortcutEnabled}
+            onClick={() => setDockShortcutEnabled((enabled) => !enabled)}
+            title={
+              dockShortcutEnabled
+                ? '控制栏快捷键 Alt+H 已启用（点击禁用）'
+                : '控制栏快捷键 Alt+H 已禁用（点击启用）'
+            }
+            className={`inline-flex h-7 w-7 items-center justify-center rounded-full border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1 ${
+              dockShortcutEnabled
+                ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1D4ED8] hover:bg-[#DBEAFE]'
+                : 'border-[#CBD5E1] bg-white text-[#64748B] hover:text-[#0F172A] hover:bg-[#F8FAFC]'
+            }`}
+          >
+            {dockShortcutEnabled ? (
+              <Keyboard className="h-3.5 w-3.5" />
+            ) : (
+              <KeyboardOff className="h-3.5 w-3.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
             data-testid="dock-collapse-btn"
+            aria-label="收起控制栏"
             onClick={() => {
               setStationsPopoverOpen(false);
               setCollapsed(true);
             }}
-            title="收起控制栏 (快捷键 H)"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+            title={
+              dockShortcutEnabled
+                ? '收起控制栏 (快捷键 Alt+H)'
+                : '收起控制栏 (快捷键已禁用)'
+            }
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B] hover:text-[#0F172A] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-1"
           >
             <ChevronDown className="h-3.5 w-3.5" />
           </button>

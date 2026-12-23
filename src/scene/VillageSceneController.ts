@@ -23,6 +23,10 @@ import type {
   FactoryPipelineSnapshot,
   FactoryStationId,
 } from '../lib/factoryPipelineState';
+import {
+  prefersReducedMotionMatch,
+  subscribeReducedMotionChange,
+} from '../lib/villageA11y';
 
 export interface ProjectedPoint {
   x: number;
@@ -57,6 +61,14 @@ export interface VillageControllerCallbacks {
   onUserOrbitStart?: () => void;
   onCelebrationComplete?: () => void;
 }
+
+export interface VillageControllerOptions {
+  canvasAriaLabel?: string;
+  canvasDescribedById?: string;
+}
+
+const DEFAULT_CANVAS_ARIA_LABEL = '自动研发村 3D 产线全景视图';
+const DEFAULT_CANVAS_DESCRIBED_BY_ID = 'village-scene-summary';
 
 const BUILDING_LABELS: Array<{
   buildingId: VillageBuildingId;
@@ -98,6 +110,10 @@ export class VillageSceneController {
   private isSoftwareGl = false;
   private disposed = false;
   private paused = false;
+  private reducedMotion = false;
+  private externalPaused = false;
+  private isRenderingOnce = false;
+  private unsubscribeReducedMotion: (() => void) | null = null;
   private rafId = 0;
   private timerId = 0;
   private lastFrameMs = 0;
@@ -121,6 +137,7 @@ export class VillageSceneController {
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
   private hoveredBuildingId: VillageBuildingId | null = null;
+  private keyboardFocusedBuildingId: VillageBuildingId | null = null;
   private pointerDownClient = { x: 0, y: 0 };
   private lastHoverRaycastMs = 0;
   private resizeObserver: ResizeObserver;
@@ -134,7 +151,8 @@ export class VillageSceneController {
   constructor(
     container: HTMLDivElement,
     initialSnapshot: FactoryPipelineSnapshot,
-    callbacks: VillageControllerCallbacks
+    callbacks: VillageControllerCallbacks,
+    options?: VillageControllerOptions
   ) {
     this.container = container;
     this.snapshot = initialSnapshot;
@@ -175,6 +193,15 @@ export class VillageSceneController {
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.setAttribute('role', 'img');
+    this.renderer.domElement.setAttribute(
+      'aria-label',
+      options?.canvasAriaLabel ?? DEFAULT_CANVAS_ARIA_LABEL
+    );
+    this.renderer.domElement.setAttribute(
+      'aria-describedby',
+      options?.canvasDescribedById ?? DEFAULT_CANVAS_DESCRIBED_BY_ID
+    );
     container.appendChild(this.renderer.domElement);
 
     // 3. Scene, sky, fog & RoomEnvironment IBL
@@ -218,6 +245,11 @@ export class VillageSceneController {
       // Yield immediately to manual orbit/pan/zoom
       this.activeCameraPreset = null;
       this.callbacks.onUserOrbitStart?.();
+    });
+    this.controls.addEventListener('change', () => {
+      if (this.paused && !this.isRenderingOnce && !this.disposed) {
+        this.renderOnce();
+      }
     });
 
     // 5. Three-Point Outdoor Daylight + Sanctuary Accent Lights
@@ -280,9 +312,27 @@ export class VillageSceneController {
     this.stageKey = this.computeStageKey(initialSnapshot);
     this.stageEnteredAtSec = 0;
 
-    // Start animation loop
+    // Respect OS prefers-reduced-motion on mount and subscribe to live changes
+    this.reducedMotion = prefersReducedMotionMatch();
+    this.unsubscribeReducedMotion = subscribeReducedMotionChange((matches) => {
+      if (this.disposed) return;
+      this.reducedMotion = matches;
+      if (matches) {
+        this.applyPausedState(true);
+        this.renderOnce();
+      } else if (!this.externalPaused) {
+        this.applyPausedState(false);
+      }
+    });
+
+    // Start animation loop (or render one crisp static frame when reduced motion is active)
     this.lastFrameMs = performance.now();
-    this.renderStep(this.lastFrameMs);
+    if (this.reducedMotion) {
+      this.paused = true;
+      this.renderOnce();
+    } else {
+      this.renderStep(this.lastFrameMs);
+    }
   }
 
   private computeStageKey(snap: FactoryPipelineSnapshot): string {
@@ -296,10 +346,16 @@ export class VillageSceneController {
       this.stageEnteredAtSec = this.elapsedSec;
     }
     this.snapshot = next;
+    if (this.paused) {
+      this.renderOnce();
+    }
   }
 
   public setRunningTasksCount(count: number): void {
     this.runningTasksCount = Math.max(0, count);
+    if (this.paused) {
+      this.renderOnce();
+    }
   }
 
   /**
@@ -340,6 +396,9 @@ export class VillageSceneController {
 
   public setAtmospherePreset(preset: AtmospherePresetId): void {
     this.atmospherePreset = preset;
+    if (this.paused) {
+      this.renderOnce();
+    }
   }
 
   public setCameraPreset(preset: CameraPresetId): void {
@@ -348,6 +407,9 @@ export class VillageSceneController {
       const cfg = CAMERA_PRESETS[preset];
       this.cameraGoalPos.set(cfg.position.x, cfg.position.y, cfg.position.z);
       this.cameraGoalTarget.set(cfg.target.x, cfg.target.y, cfg.target.z);
+    }
+    if (this.paused) {
+      this.renderOnce();
     }
   }
 
@@ -363,6 +425,17 @@ export class VillageSceneController {
     this.activeCameraPreset = 'overview'; // reuse smooth damp target
     this.cameraGoalTarget.set(anchor.x, 1.8, anchor.z);
     this.cameraGoalPos.set(anchor.x + 2.4, 9.6, anchor.z + 13.5);
+    if (this.paused) {
+      this.renderOnce();
+    }
+  }
+
+  public setKeyboardFocusedBuilding(buildingId: VillageBuildingId | null): void {
+    if (this.keyboardFocusedBuildingId === buildingId) return;
+    this.keyboardFocusedBuildingId = buildingId;
+    if (this.paused) {
+      this.renderOnce();
+    }
   }
 
   private handleResize(): void {
@@ -372,6 +445,9 @@ export class VillageSceneController {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    if (this.paused) {
+      this.renderOnce();
+    }
   }
 
   private updatePointerNdc(e: PointerEvent): void {
@@ -401,6 +477,9 @@ export class VillageSceneController {
     if (nextHover !== this.hoveredBuildingId) {
       this.hoveredBuildingId = nextHover;
       this.renderer.domElement.style.cursor = nextHover ? 'pointer' : 'grab';
+      if (this.paused) {
+        this.renderOnce();
+      }
     }
   };
 
@@ -527,11 +606,11 @@ export class VillageSceneController {
     }
   }
 
-  /**
-   * Software-GL pacing per threejs SKILL.md: wait for GPU command completion via fenceSync
-   * plus brief yield so Chromium remains 100% responsive even on SwiftShader.
-   */
-  public setPaused(paused: boolean): void {
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  private applyPausedState(paused: boolean): void {
     if (this.disposed || this.paused === paused) return;
     this.paused = paused;
     if (paused) {
@@ -546,6 +625,29 @@ export class VillageSceneController {
     } else {
       this.lastFrameMs = performance.now();
       this.scheduleNextFrame();
+    }
+  }
+
+  /**
+   * Software-GL pacing per threejs SKILL.md: wait for GPU command completion via fenceSync
+   * plus brief yield so Chromium remains 100% responsive even on SwiftShader.
+   */
+  public setPaused(paused: boolean): void {
+    this.externalPaused = paused;
+    this.applyPausedState(paused);
+  }
+
+  /**
+   * Renders a single crisp frame without advancing continuous idle animations
+   * or scheduling a subsequent requestAnimationFrame tick.
+   */
+  public renderOnce(): void {
+    if (this.disposed || this.isRenderingOnce) return;
+    this.isRenderingOnce = true;
+    try {
+      this.renderFrame(performance.now(), true);
+    } finally {
+      this.isRenderingOnce = false;
     }
   }
 
@@ -590,10 +692,20 @@ export class VillageSceneController {
 
   private renderStep(nowMs: number): void {
     if (this.disposed || this.paused) return;
+    this.renderFrame(nowMs, false);
+    this.scheduleNextFrame();
+  }
 
-    const dt = Math.min(0.08, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+  private renderFrame(nowMs: number, singleFrame: boolean): void {
+    if (this.disposed) return;
+
+    const dt = singleFrame
+      ? 0
+      : Math.min(0.08, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
-    this.elapsedSec += dt;
+    if (!singleFrame) {
+      this.elapsedSec += dt;
+    }
 
     // 1. Evaluate Atmosphere & State-Driven HUD State
     const atmosphere = evaluateAtmosphere(this.atmospherePreset, this.elapsedSec);
@@ -870,14 +982,17 @@ export class VillageSceneController {
       );
     });
 
-    // 5. Hover Ring Feedback on Layer-1 Raycasted Buildings
+    // 5. Hover Ring Feedback on Layer-1 Raycasted or Keyboard-Focused Buildings
+    const activeHighlightId = this.hoveredBuildingId ?? this.keyboardFocusedBuildingId;
     this.handles.hoverRings.forEach((ring, id) => {
       const mat = ring.material as THREE.MeshBasicMaterial;
-      const targetOp = id === this.hoveredBuildingId ? 0.85 : 0;
-      mat.opacity = THREE.MathUtils.damp(mat.opacity, targetOp, 10, dt);
+      const targetOp = id === activeHighlightId ? 0.85 : 0;
+      mat.opacity = singleFrame
+        ? targetOp
+        : THREE.MathUtils.damp(mat.opacity, targetOp, 10, dt);
     });
 
-    // 6. Smooth Damped Camera Presets / Parcel Follow-Cam
+    // 6. Smooth Damped Camera Presets / Parcel Follow-Cam (snap immediately on singleFrame)
     if (this.activeCameraPreset === 'follow') {
       // Dynamic low-angle behind/beside hero parcel tracking down conveyor!
       this.cameraGoalTarget.set(
@@ -893,50 +1008,55 @@ export class VillageSceneController {
     }
 
     if (this.activeCameraPreset !== null) {
-      const lambda = this.activeCameraPreset === 'follow' ? 4.2 : 5.2;
-      this.camera.position.x = THREE.MathUtils.damp(
-        this.camera.position.x,
-        this.cameraGoalPos.x,
-        lambda,
-        dt
-      );
-      this.camera.position.y = THREE.MathUtils.damp(
-        this.camera.position.y,
-        this.cameraGoalPos.y,
-        lambda,
-        dt
-      );
-      this.camera.position.z = THREE.MathUtils.damp(
-        this.camera.position.z,
-        this.cameraGoalPos.z,
-        lambda,
-        dt
-      );
-      this.controls.target.x = THREE.MathUtils.damp(
-        this.controls.target.x,
-        this.cameraGoalTarget.x,
-        lambda,
-        dt
-      );
-      this.controls.target.y = THREE.MathUtils.damp(
-        this.controls.target.y,
-        this.cameraGoalTarget.y,
-        lambda,
-        dt
-      );
-      this.controls.target.z = THREE.MathUtils.damp(
-        this.controls.target.z,
-        this.cameraGoalTarget.z,
-        lambda,
-        dt
-      );
+      if (singleFrame) {
+        this.camera.position.copy(this.cameraGoalPos);
+        this.controls.target.copy(this.cameraGoalTarget);
+      } else {
+        const lambda = this.activeCameraPreset === 'follow' ? 4.2 : 5.2;
+        this.camera.position.x = THREE.MathUtils.damp(
+          this.camera.position.x,
+          this.cameraGoalPos.x,
+          lambda,
+          dt
+        );
+        this.camera.position.y = THREE.MathUtils.damp(
+          this.camera.position.y,
+          this.cameraGoalPos.y,
+          lambda,
+          dt
+        );
+        this.camera.position.z = THREE.MathUtils.damp(
+          this.camera.position.z,
+          this.cameraGoalPos.z,
+          lambda,
+          dt
+        );
+        this.controls.target.x = THREE.MathUtils.damp(
+          this.controls.target.x,
+          this.cameraGoalTarget.x,
+          lambda,
+          dt
+        );
+        this.controls.target.y = THREE.MathUtils.damp(
+          this.controls.target.y,
+          this.cameraGoalTarget.y,
+          lambda,
+          dt
+        );
+        this.controls.target.z = THREE.MathUtils.damp(
+          this.controls.target.z,
+          this.cameraGoalTarget.z,
+          lambda,
+          dt
+        );
+      }
     }
 
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
 
-    // 7. Throttled 3D-to-2D Projection Emission (~18 Hz) for crisp DOM callout pills & terminal bubble
-    if (nowMs - this.lastOverlayEmitMs > 55) {
+    // 7. Throttled 3D-to-2D Projection Emission (~18 Hz) or immediate on singleFrame/first frame
+    if (singleFrame || this.lastOverlayEmitMs === 0 || nowMs - this.lastOverlayEmitMs > 55) {
       this.lastOverlayEmitMs = nowMs;
 
       const comicAnchorVec =
@@ -962,7 +1082,7 @@ export class VillageSceneController {
           x: proj.x,
           y: proj.y,
           visible: proj.visible,
-          hovered: b.buildingId === this.hoveredBuildingId,
+          hovered: b.buildingId === activeHighlightId,
           isWorking,
           workingLabel,
         };
@@ -979,15 +1099,15 @@ export class VillageSceneController {
           terminalAnchorVec.clone().add(new THREE.Vector3(-1.45, 0.45, -0.25))
         ),
         stationTags,
-        hoveredBuildingId: this.hoveredBuildingId,
+        hoveredBuildingId: activeHighlightId,
       });
     }
-
-    this.scheduleNextFrame();
   }
 
   public dispose(): void {
     this.disposed = true;
+    this.unsubscribeReducedMotion?.();
+    this.unsubscribeReducedMotion = null;
     cancelAnimationFrame(this.rafId);
     window.clearTimeout(this.timerId);
     this.resizeObserver.disconnect();

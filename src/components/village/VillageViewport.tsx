@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CloudSnow,
@@ -21,6 +21,7 @@ import type {
   CameraPresetId,
   VillageBuildingId,
 } from '../../scene/villageConfig';
+import { formatVillageSummaryText } from '../../lib/villageA11y';
 
 interface VillageViewportProps {
   snapshot: FactoryPipelineSnapshot;
@@ -92,6 +93,7 @@ export function VillageViewport({
 }: VillageViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<VillageSceneController | null>(null);
+  const isFirstPausedSyncRef = useRef(true);
   const [overlay, setOverlay] = useState<VillageProjectedOverlay | null>(null);
   const [viewportSize, setViewportSize] = useState({ w: 1440, h: 900 });
   const [localClock, setLocalClock] = useState(() => formatLocalClockState(new Date()));
@@ -131,24 +133,32 @@ export function VillageViewport({
     const el = mountRef.current;
     if (!el) return;
 
-    const controller = new VillageSceneController(el, snapshot, {
-      onSelectBuilding: (stationId: FactoryStationId, buildingId: VillageBuildingId) => {
-        if (buildingId === 'BG-OPS') {
-          callbacksRef.current.onSelectBackgroundTasks();
-          return;
-        }
-        callbacksRef.current.onSelectStation(stationId);
+    const controller = new VillageSceneController(
+      el,
+      snapshot,
+      {
+        onSelectBuilding: (stationId: FactoryStationId, buildingId: VillageBuildingId) => {
+          if (buildingId === 'BG-OPS') {
+            callbacksRef.current.onSelectBackgroundTasks();
+            return;
+          }
+          callbacksRef.current.onSelectStation(stationId);
+        },
+        onOverlayUpdate: (nextOverlay) => {
+          setOverlay(nextOverlay);
+        },
+        onUserOrbitStart: () => {
+          callbacksRef.current.onUserOrbitStart();
+        },
+        onCelebrationComplete: () => {
+          callbacksRef.current.onCelebrationComplete?.();
+        },
       },
-      onOverlayUpdate: (nextOverlay) => {
-        setOverlay(nextOverlay);
-      },
-      onUserOrbitStart: () => {
-        callbacksRef.current.onUserOrbitStart();
-      },
-      onCelebrationComplete: () => {
-        callbacksRef.current.onCelebrationComplete?.();
-      },
-    });
+      {
+        canvasAriaLabel: '自动研发村 3D 产线全景视图',
+        canvasDescribedById: 'village-scene-summary',
+      }
+    );
     controllerRef.current = controller;
 
     return () => {
@@ -186,14 +196,45 @@ export function VillageViewport({
     }
   }, [focusBuildingId, focusBuildingNonce]);
 
-  // Pause 3D redraws while frosted-glass modals cover the viewport
+  // Pause 3D redraws while frosted-glass modals cover the viewport or user/OS pauses motion
   useEffect(() => {
-    controllerRef.current?.setPaused(paused);
+    const controller = controllerRef.current;
+    if (!controller) return;
+    if (isFirstPausedSyncRef.current) {
+      isFirstPausedSyncRef.current = false;
+      if (!paused && controller.isPaused()) {
+        return;
+      }
+    }
+    controller.setPaused(paused);
   }, [paused]);
 
   const atmo = overlay?.atmosphere;
   const hud = overlay?.hud;
   const isNight = (atmo?.nightFactor ?? 0) > 0.55;
+
+  const activePipelinesCount = hud?.activePipelinesCount ?? 1;
+  const workingStageLabel = hud?.workingStageLabel ?? '';
+  const weatherText = atmo?.weatherText ?? '晴';
+  const tempText = atmo?.tempText ?? '26°';
+
+  const sceneSummaryText = useMemo(
+    () =>
+      formatVillageSummaryText({
+        activePipelinesCount,
+        activeStationId: snapshot.activeStationId,
+        workingStageLabel,
+        weatherText,
+        tempText,
+      }),
+    [
+      activePipelinesCount,
+      snapshot.activeStationId,
+      workingStageLabel,
+      weatherText,
+      tempText,
+    ]
+  );
 
   // Clamp floating AI terminal speech bubble neatly beside the active AI sanctuary
   const terminalPos = (() => {
@@ -218,65 +259,90 @@ export function VillageViewport({
         data-testid="village-canvas-mount"
         className="absolute inset-0 w-full h-full"
       />
+      <div
+        id="village-scene-summary"
+        data-testid="village-scene-summary"
+        className="sr-only"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {sceneSummaryText}
+      </div>
 
       {/* =====================================================================
           3D-PROJECTED IN-WORLD DIEGETIC OVERLAYS (Parcels, Comic Burst, Terminal)
          ===================================================================== */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden z-10">
-        {/* Clickable building nameplate + active working stage indicator */}
-        {overlay?.stationTags.map((tag) => {
-          if (!tag.visible) return null;
-          const occludedByTerminal =
-            Boolean(hud?.terminal.visible && terminalPos) &&
-            tag.buildingId === hud?.terminal.anchorBuilding;
-          const showLabel =
-            tag.hovered ||
-            (!occludedByTerminal && showBuildingLabels);
-          if (!showLabel) return null;
-          return (
-            <button
-              key={tag.buildingId}
-              type="button"
-              data-testid={`station-tag-${tag.buildingId}`}
-              data-working={tag.isWorking ? 'true' : 'false'}
-              onClick={() =>
-                tag.buildingId === 'BG-OPS'
-                  ? onSelectBackgroundTasks()
-                  : onSelectStation(tag.stationId)
-              }
-              style={{
-                transform: `translate3d(${Math.round(tag.x)}px, ${Math.round(
-                  tag.y
-                )}px, 0) translate(-50%, -100%)`,
-              }}
-              className={`pointer-events-auto absolute top-0 left-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold border transition-all cursor-pointer whitespace-nowrap shadow-[0_6px_18px_-4px_rgba(15,23,42,0.14)] ${
-                tag.hovered
-                  ? 'bg-[#0F172A] text-white border-[#0F172A] z-20'
-                  : tag.isWorking
-                  ? 'bg-white/96 text-[#0F172A] border-[#93C5FD] ring-2 ring-[#2563EB]/20 z-20'
-                  : isNight
-                  ? 'bg-[#0F172A]/88 text-[#F8FAFC] border-white/15'
-                  : 'bg-white/92 text-[#1E293B] border-[#E2E8F0]'
-              }`}
-            >
-              {tag.isWorking && (
-                <span className="relative flex h-2 w-2 shrink-0">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2563EB] opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-[#2563EB]" />
+        {/* Clickable building nameplate + active working stage indicator (always mounted for keyboard users) */}
+        <nav aria-label="自动研发村建筑导航">
+          {overlay?.stationTags.map((tag) => {
+            const occludedByTerminal =
+              Boolean(hud?.terminal.visible && terminalPos) &&
+              tag.buildingId === hud?.terminal.anchorBuilding;
+            const showLabel =
+              tag.hovered || (!occludedByTerminal && showBuildingLabels);
+            const visuallyHidden = !tag.visible || !showLabel;
+            const clampedX = tag.visible
+              ? Math.round(tag.x)
+              : Math.round(Math.max(88, Math.min(viewportSize.w - 88, tag.x)));
+            const clampedY = tag.visible
+              ? Math.round(tag.y)
+              : Math.round(Math.max(96, Math.min(viewportSize.h - 110, tag.y)));
+            return (
+              <button
+                key={tag.buildingId}
+                type="button"
+                data-testid={`station-tag-${tag.buildingId}`}
+                data-working={tag.isWorking ? 'true' : 'false'}
+                onClick={() =>
+                  tag.buildingId === 'BG-OPS'
+                    ? onSelectBackgroundTasks()
+                    : onSelectStation(tag.stationId)
+                }
+                onFocus={() =>
+                  controllerRef.current?.setKeyboardFocusedBuilding(tag.buildingId)
+                }
+                onBlur={() =>
+                  controllerRef.current?.setKeyboardFocusedBuilding(null)
+                }
+                style={{
+                  transform: `translate3d(${clampedX}px, ${clampedY}px, 0) translate(-50%, -100%)`,
+                }}
+                className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer shadow-[0_6px_18px_-4px_rgba(15,23,42,0.14)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 ${
+                  visuallyHidden
+                    ? 'sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:top-0 focus-visible:left-0 focus-visible:px-2.5 focus-visible:py-1 focus-visible:whitespace-nowrap focus-visible:z-30'
+                    : 'absolute top-0 left-0 px-2.5 py-1 whitespace-nowrap'
+                } ${
+                  tag.hovered
+                    ? 'bg-[#0F172A] text-white border-[#0F172A] z-20'
+                    : tag.isWorking
+                    ? 'bg-white/96 text-[#0F172A] border-[#93C5FD] ring-2 ring-[#2563EB]/20 z-20'
+                    : isNight
+                    ? 'bg-[#0F172A]/88 text-[#F8FAFC] border-white/15'
+                    : 'bg-white/92 text-[#1E293B] border-[#E2E8F0]'
+                }`}
+              >
+                {tag.isWorking && (
+                  <span className="relative flex h-2 w-2 shrink-0">
+                    {!paused && (
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2563EB] opacity-75" />
+                    )}
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-[#2563EB]" />
+                  </span>
+                )}
+                <span className="font-mono text-[9.5px] opacity-75">
+                  {tag.departmentBadge}
                 </span>
-              )}
-              <span className="font-mono text-[9.5px] opacity-75">
-                {tag.departmentBadge}
-              </span>
-              <span>{tag.label}</span>
-              {tag.isWorking && tag.workingLabel && (
-                <span className="ml-0.5 rounded-full bg-[#EFF6FF] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#1D4ED8]">
-                  {tag.workingLabel}
-                </span>
-              )}
-            </button>
-          );
-        })}
+                <span>{tag.label}</span>
+                {tag.isWorking && tag.workingLabel && (
+                  <span className="ml-0.5 rounded-full bg-[#EFF6FF] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#1D4ED8]">
+                    {tag.workingLabel}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
 
         {/* Floating White Parcel Status Pills (Video 00:09–00:53 aesthetic) */}
         {hud?.parcels.map((parcel) => {
@@ -368,8 +434,10 @@ export function VillageViewport({
 
         {/* Luxury 3D Obsidian & Brushed-Brass Floating AI Telemetry Capsule */}
         {hud?.terminal.visible && terminalPos && (
-          <div
+          <button
+            type="button"
             data-testid="sanctuary-terminal-bubble"
+            aria-label={`打开${hud.terminal.agentName}详情（${hud.terminal.statusBadge}）`}
             style={{
               transform: `translate3d(${Math.round(terminalPos.x)}px, ${Math.round(
                 terminalPos.y
@@ -382,30 +450,30 @@ export function VillageViewport({
                 hud.terminal.anchorBuilding === 'AI-CODER' ? 'ST-02' : 'ST-03'
               )
             }
-            className="pointer-events-auto absolute top-0 left-0 w-[322px] rounded-[20px] text-[#E6EEF8] cursor-pointer group overflow-visible"
+            className="pointer-events-auto absolute top-0 left-0 w-[322px] rounded-[20px] text-[#E6EEF8] text-left appearance-none bg-transparent border-0 p-0 cursor-pointer group overflow-visible focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0F172A]"
           >
             {/* Right-pointing beveled obsidian speech tail toward the AI Sanctuary */}
-            <div
+            <span
               aria-hidden="true"
               style={{
                 background: 'linear-gradient(135deg, #1B2436 0%, #101726 100%)',
               }}
-              className="absolute -right-[6px] top-1/2 -translate-y-1/2 z-0 w-3.5 h-3.5 rotate-45 border-t border-r border-white/[0.18]"
+              className="block absolute -right-[6px] top-1/2 -translate-y-1/2 z-0 w-3.5 h-3.5 rotate-45 border-t border-r border-white/[0.18]"
             />
 
             {/* Clipped Obsidian Inner Shell — sleek optical glass rim, zero harsh bottom ledge */}
-            <div
+            <span
               style={{
                 background:
                   'linear-gradient(160deg, #1E283D 0%, #121A2B 52%, #0B101C 100%)',
                 boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.16)',
               }}
-              className="relative z-10 rounded-[20px] border border-white/[0.14] group-hover:border-white/[0.28] transition-colors overflow-hidden"
+              className="block relative z-10 rounded-[20px] border border-white/[0.14] group-hover:border-white/[0.28] group-focus-visible:border-[#60A5FA]/80 transition-colors overflow-hidden"
             >
               {/* Subtle top prismatic specular bar clipped seamlessly inside the rounded bezel */}
-              <div
+              <span
                 aria-hidden="true"
-                className="h-[3px] w-full"
+                className="block h-[3px] w-full"
                 style={{
                   background:
                     hud.terminal.statusTone === 'rework'
@@ -420,100 +488,100 @@ export function VillageViewport({
                 }}
               />
 
-              <div className="p-3.5 space-y-2.5">
-              {/* Machined Header Bar with Sculpted Emblem */}
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
+              <span className="block p-3.5 space-y-2.5">
+                {/* Machined Header Bar with Sculpted Emblem */}
+                <span className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-white/[0.14] shrink-0"
+                      style={{
+                        background:
+                          hud.terminal.anchorBuilding === 'AI-CODER'
+                            ? 'linear-gradient(145deg, rgba(59,130,246,0.34), rgba(129,140,248,0.22))'
+                            : 'linear-gradient(145deg, rgba(16,185,129,0.32), rgba(45,212,191,0.2))',
+                        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)',
+                      }}
+                    >
+                      {hud.terminal.anchorBuilding === 'AI-CODER' ? (
+                        <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" aria-hidden="true">
+                          <path
+                            d="M10 2 Q11.3 8.4 18 10 Q11.3 11.6 10 18 Q8.7 11.6 2 10 Q8.7 8.4 10 2 Z"
+                            fill="#93C5FD"
+                          />
+                        </svg>
+                      ) : (
+                        <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" aria-hidden="true">
+                          <polygon points="10,2.5 16.5,10 10,17.5 3.5,10" fill="#5EEAD4" />
+                        </svg>
+                      )}
+                    </span>
+                    <span className="text-[12.5px] font-bold tracking-wide text-[#F8FAFC] truncate">
+                      {hud.terminal.agentName}
+                    </span>
+                  </span>
+
                   <span
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-white/[0.14] shrink-0"
-                    style={{
-                      background:
-                        hud.terminal.anchorBuilding === 'AI-CODER'
-                          ? 'linear-gradient(145deg, rgba(59,130,246,0.34), rgba(129,140,248,0.22))'
-                          : 'linear-gradient(145deg, rgba(16,185,129,0.32), rgba(45,212,191,0.2))',
-                      boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)',
-                    }}
-                  >
-                    {hud.terminal.anchorBuilding === 'AI-CODER' ? (
-                      <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" aria-hidden="true">
-                        <path
-                          d="M10 2 Q11.3 8.4 18 10 Q11.3 11.6 10 18 Q8.7 11.6 2 10 Q8.7 8.4 10 2 Z"
-                          fill="#93C5FD"
-                        />
-                      </svg>
-                    ) : (
-                      <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" aria-hidden="true">
-                        <polygon points="10,2.5 16.5,10 10,17.5 3.5,10" fill="#5EEAD4" />
-                      </svg>
-                    )}
-                  </span>
-                  <span className="text-[12.5px] font-bold tracking-wide text-[#F8FAFC] truncate">
-                    {hud.terminal.agentName}
-                  </span>
-                </div>
-
-                <span
-                  className={`rounded-lg border px-2 py-0.5 text-[10px] font-semibold tracking-wide whitespace-nowrap ${
-                    hud.terminal.statusTone === 'rework'
-                      ? 'bg-[#EF4444]/20 border-[#F87171]/35 text-[#FECACA]'
-                      : hud.terminal.statusTone === 'passed'
-                      ? 'bg-[#10B981]/18 border-[#34D399]/35 text-[#A7F3D0]'
-                      : hud.terminal.statusTone === 'waiting'
-                      ? 'bg-[#F59E0B]/18 border-[#FBBF24]/35 text-[#FDE68A]'
-                      : 'bg-[#3B82F6]/20 border-[#60A5FA]/35 text-[#BFDBFE]'
-                  }`}
-                >
-                  {hud.terminal.statusBadge}
-                </span>
-              </div>
-
-              {/* Recessed Dark-Glass Inner Telemetry Readout Well */}
-              <div
-                className="rounded-[12px] border border-white/[0.08] bg-[#070B14]/88 px-3 py-2.5 space-y-1.5 font-mono text-[11px] leading-relaxed tracking-[0.01em]"
-                style={{
-                  boxShadow:
-                    'inset 0 2px 10px rgba(0, 0, 0, 0.68), 0 1px 0 rgba(255, 255, 255, 0.06)',
-                }}
-              >
-                {hud.terminal.lines.map((line, i) => (
-                  <div
-                    key={i}
-                    className={`truncate ${
-                      line.tone === 'pass'
-                        ? 'text-[#6EE7B7]'
-                        : line.tone === 'error'
-                        ? 'text-[#FCA5A5]'
-                        : line.tone === 'warn'
-                        ? 'text-[#FCD34D]'
-                        : line.tone === 'info'
-                        ? 'text-[#E8F0FA]'
-                        : 'text-[#94A3B8]'
+                    className={`rounded-lg border px-2 py-0.5 text-[10px] font-semibold tracking-wide whitespace-nowrap ${
+                      hud.terminal.statusTone === 'rework'
+                        ? 'bg-[#EF4444]/20 border-[#F87171]/35 text-[#FECACA]'
+                        : hud.terminal.statusTone === 'passed'
+                        ? 'bg-[#10B981]/18 border-[#34D399]/35 text-[#A7F3D0]'
+                        : hud.terminal.statusTone === 'waiting'
+                        ? 'bg-[#F59E0B]/18 border-[#FBBF24]/35 text-[#FDE68A]'
+                        : 'bg-[#3B82F6]/20 border-[#60A5FA]/35 text-[#BFDBFE]'
                     }`}
                   >
-                    {line.text}
-                  </div>
-                ))}
-              </div>
+                    {hud.terminal.statusBadge}
+                  </span>
+                </span>
 
-              {/* Sculpted Luminous Footer Summary Plaque */}
-              {hud.terminal.summaryPill && (
-                <div
-                  className="rounded-[11px] border border-[#34D399]/35 px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#A7F3D0]"
+                {/* Recessed Dark-Glass Inner Telemetry Readout Well */}
+                <span
+                  className="block rounded-[12px] border border-white/[0.08] bg-[#070B14]/88 px-3 py-2.5 space-y-1.5 font-mono text-[11px] leading-relaxed tracking-[0.01em]"
                   style={{
-                    background:
-                      'linear-gradient(180deg, rgba(16,185,129,0.22) 0%, rgba(5,150,105,0.14) 100%)',
-                    boxShadow: 'inset 0 1px 0 rgba(167,243,208,0.2)',
+                    boxShadow:
+                      'inset 0 2px 10px rgba(0, 0, 0, 0.68), 0 1px 0 rgba(255, 255, 255, 0.06)',
                   }}
                 >
-                  <Check className="h-3.5 w-3.5 text-[#34D399] shrink-0" />
-                  <span className="truncate">
-                    {hud.terminal.summaryPill.replace(/^✓\s*/, '')}
+                  {hud.terminal.lines.map((line, i) => (
+                    <span
+                      key={i}
+                      className={`block truncate ${
+                        line.tone === 'pass'
+                          ? 'text-[#6EE7B7]'
+                          : line.tone === 'error'
+                          ? 'text-[#FCA5A5]'
+                          : line.tone === 'warn'
+                          ? 'text-[#FCD34D]'
+                          : line.tone === 'info'
+                          ? 'text-[#E8F0FA]'
+                          : 'text-[#94A3B8]'
+                      }`}
+                    >
+                      {line.text}
+                    </span>
+                  ))}
+                </span>
+
+                {/* Sculpted Luminous Footer Summary Plaque */}
+                {hud.terminal.summaryPill && (
+                  <span
+                    className="rounded-[11px] border border-[#34D399]/35 px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-[#A7F3D0]"
+                    style={{
+                      background:
+                        'linear-gradient(180deg, rgba(16,185,129,0.22) 0%, rgba(5,150,105,0.14) 100%)',
+                      boxShadow: 'inset 0 1px 0 rgba(167,243,208,0.2)',
+                    }}
+                  >
+                    <Check className="h-3.5 w-3.5 text-[#34D399] shrink-0" />
+                    <span className="truncate">
+                      {hud.terminal.summaryPill.replace(/^✓\s*/, '')}
+                    </span>
                   </span>
-                </div>
-              )}
-              </div>
-            </div>
-          </div>
+                )}
+              </span>
+            </span>
+          </button>
         )}
       </div>
 
