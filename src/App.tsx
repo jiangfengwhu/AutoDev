@@ -18,6 +18,7 @@ import { ApprovalView } from './components/ApprovalView';
 import { QualityRsiView, type QualityFocusTarget } from './components/QualityRsiView';
 import { RequirementReportModal } from './components/RequirementReportModal';
 import { ToastContainer } from './components/ToastContainer';
+import { SkipLink } from './components/ui/SkipLink';
 import { DepartmentPavilionModal } from './components/village/DepartmentPavilionModal';
 import { EditUnlockModal } from './components/village/EditUnlockModal';
 import { PreviewZoomModal } from './components/cleanroom/PreviewZoomModal';
@@ -1058,6 +1059,7 @@ export default function App() {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden text-[#0F172A] bg-[#B6DCF6]">
+      <SkipLink targetId="main-workspace" />
       {/* =====================================================================
           FULL-SCREEN 3D SUNLIT MINIATURE ARCHITECTURAL AUTOMATION VILLAGE
          ===================================================================== */}

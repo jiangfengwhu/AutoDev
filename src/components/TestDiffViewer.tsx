@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { computeLineDiff } from '../lib/lineDiff';
+import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
 
 interface TestDiffViewerProps {
   initialCode: string;
@@ -32,7 +33,11 @@ export function TestDiffViewer({
   };
 
   return (
-    <div className="rounded-md border border-[#30363D] bg-[#0D1117] overflow-hidden">
+    <Tabs
+      value={mode}
+      onValueChange={(next) => setMode(next as ViewerMode)}
+      className="rounded-md border border-[#30363D] bg-[#0D1117] overflow-hidden"
+    >
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-[#30363D] bg-[#161B22]">
         <div className="flex items-center gap-3 min-w-0">
@@ -46,8 +51,7 @@ export function TestDiffViewer({
         </div>
 
         <div className="flex items-center gap-2">
-          <div
-            role="tablist"
+          <TabList
             aria-label="测试脚本视图切换"
             className="inline-flex items-center gap-1 rounded-md bg-[#0D1117] p-0.5 border border-[#30363D]"
           >
@@ -58,12 +62,9 @@ export function TestDiffViewer({
                 { id: 'initial', label: 'QA Spec 初版' },
               ] as const
             ).map((tab) => (
-              <button
+              <Tab
                 key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={mode === tab.id}
-                onClick={() => setMode(tab.id)}
+                value={tab.id}
                 className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
                   mode === tab.id
                     ? 'bg-[#21262D] text-[#F0F6FC]'
@@ -71,9 +72,9 @@ export function TestDiffViewer({
                 }`}
               >
                 {tab.label}
-              </button>
+              </Tab>
             ))}
-          </div>
+          </TabList>
 
           <button
             type="button"
@@ -96,49 +97,60 @@ export function TestDiffViewer({
       </div>
 
       {/* Code Viewport */}
-      <div className="max-h-[460px] overflow-auto font-mono text-[12px] leading-[1.6] bg-[#010409]">
-        {mode === 'diff' ? (
-          <table className="w-full border-collapse">
-            <tbody>
-              {diff.lines.map((line, index) => {
-                const rowClass =
-                  line.type === 'added'
-                    ? 'bg-[#2EA043]/15 text-[#AFF5B4]'
-                    : line.type === 'removed'
-                      ? 'bg-[#F85149]/15 text-[#FFDCD7]'
-                      : 'text-[#C9D1D9]';
-                const marker =
-                  line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' ';
-                const markerColor =
-                  line.type === 'added'
-                    ? 'text-[#3FB950]'
-                    : line.type === 'removed'
-                      ? 'text-[#F85149]'
-                      : 'text-[#6E7681]';
+      <TabPanel
+        value="diff"
+        className="max-h-[460px] overflow-auto font-mono text-[12px] leading-[1.6] bg-[#010409]"
+      >
+        <table className="w-full border-collapse">
+          <tbody>
+            {diff.lines.map((line, index) => {
+              const rowClass =
+                line.type === 'added'
+                  ? 'bg-[#2EA043]/15 text-[#AFF5B4]'
+                  : line.type === 'removed'
+                    ? 'bg-[#F85149]/15 text-[#FFDCD7]'
+                    : 'text-[#C9D1D9]';
+              const marker =
+                line.type === 'added' ? '+' : line.type === 'removed' ? '-' : ' ';
+              const markerColor =
+                line.type === 'added'
+                  ? 'text-[#3FB950]'
+                  : line.type === 'removed'
+                    ? 'text-[#F85149]'
+                    : 'text-[#6E7681]';
 
-                return (
-                  <tr key={index} className={rowClass}>
-                    <td className="w-10 select-none px-2 text-right text-[11px] text-[#6E7681] tabular-nums border-r border-[#21262D]">
-                      {line.beforeLine ?? ''}
-                    </td>
-                    <td className="w-10 select-none px-2 text-right text-[11px] text-[#6E7681] tabular-nums border-r border-[#30363D]">
-                      {line.afterLine ?? ''}
-                    </td>
-                    <td className={`w-6 select-none text-center font-semibold ${markerColor}`}>
-                      {marker}
-                    </td>
-                    <td className="pr-4 whitespace-pre">{line.content || ' '}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        ) : (
-          <pre className="p-4 text-[#C9D1D9] whitespace-pre overflow-x-auto">
-            {mode === 'final' ? finalCode : initialCode}
-          </pre>
-        )}
-      </div>
-    </div>
+              return (
+                <tr key={index} className={rowClass}>
+                  <td className="w-10 select-none px-2 text-right text-[11px] text-[#6E7681] tabular-nums border-r border-[#21262D]">
+                    {line.beforeLine ?? ''}
+                  </td>
+                  <td className="w-10 select-none px-2 text-right text-[11px] text-[#6E7681] tabular-nums border-r border-[#30363D]">
+                    {line.afterLine ?? ''}
+                  </td>
+                  <td className={`w-6 select-none text-center font-semibold ${markerColor}`}>
+                    {marker}
+                  </td>
+                  <td className="pr-4 whitespace-pre">{line.content || ' '}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </TabPanel>
+
+      <TabPanel
+        value="final"
+        className="max-h-[460px] overflow-auto font-mono text-[12px] leading-[1.6] bg-[#010409]"
+      >
+        <pre className="p-4 text-[#C9D1D9] whitespace-pre overflow-x-auto">{finalCode}</pre>
+      </TabPanel>
+
+      <TabPanel
+        value="initial"
+        className="max-h-[460px] overflow-auto font-mono text-[12px] leading-[1.6] bg-[#010409]"
+      >
+        <pre className="p-4 text-[#C9D1D9] whitespace-pre overflow-x-auto">{initialCode}</pre>
+      </TabPanel>
+    </Tabs>
   );
 }

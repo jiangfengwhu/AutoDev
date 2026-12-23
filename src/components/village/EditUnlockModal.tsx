@@ -264,7 +264,7 @@ export function EditUnlockModal({
                       if (error) setError(null);
                     }}
                     placeholder="请输入编辑密码…"
-                    className="w-full rounded-xl border border-[#CBD5E1] bg-white pl-3.5 pr-10 py-2.5 text-[13.5px] text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 focus:outline-none"
+                    className="w-full rounded-xl border border-[#CBD5E1] bg-white pl-3.5 pr-10 py-2.5 text-[13.5px] text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                   />
                   <button
                     type="button"
@@ -373,7 +373,7 @@ export function EditUnlockModal({
                     onChange={(e) => setCurrentPassword(e.target.value)}
                     placeholder="当前密码"
                     aria-label="当前密码"
-                    className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-[12.5px] text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-[12.5px] text-[#0F172A] focus:border-[#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                   />
                   <input
                     type="password"
@@ -381,7 +381,7 @@ export function EditUnlockModal({
                     onChange={(e) => setNextPassword(e.target.value)}
                     placeholder="新密码（至少 6 位）"
                     aria-label="新密码"
-                    className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-[12.5px] text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-[12.5px] text-[#0F172A] focus:border-[#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                   />
                   <input
                     type="password"
@@ -389,7 +389,7 @@ export function EditUnlockModal({
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="再次确认新密码"
                     aria-label="确认新密码"
-                    className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-[12.5px] text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-[12.5px] text-[#0F172A] focus:border-[#2563EB] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                   />
 
                   {changeError && (

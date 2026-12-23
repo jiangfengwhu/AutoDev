@@ -823,7 +823,7 @@ export function PrdWorkspaceView({
                     }
                   }}
                   placeholder="例如：多租户 Webhook 签名校验与死信队列重试"
-                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3.5 py-2 text-[13px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus:outline-none"
+                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3.5 py-2 text-[13px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                 />
                 {fieldErrors.prdTitle && (
                   <p role="alert" className="mt-1.5 text-[12px] text-[#F85149]">
@@ -845,7 +845,7 @@ export function PrdWorkspaceView({
                   value={prdDraft.techStackHint}
                   onChange={(e) => onChangePrdDraft({ techStackHint: e.target.value })}
                   placeholder="默认 Cloudflare Workers + D1"
-                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3.5 py-2 text-[13px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus:outline-none"
+                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3.5 py-2 text-[13px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                 />
               </div>
 
@@ -860,7 +860,7 @@ export function PrdWorkspaceView({
                   id="prd-agy-model-select"
                   value={agyModel}
                   onChange={(e) => setAgyModel(e.target.value)}
-                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                 >
                   {availableModels.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -881,7 +881,7 @@ export function PrdWorkspaceView({
                   id="prd-agy-mode-select"
                   value={agyMode}
                   onChange={(e) => setAgyMode(e.target.value)}
-                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                  className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3 py-2 font-mono text-[12px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                 >
                   {AGY_AGENT_MODES.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -915,7 +915,7 @@ export function PrdWorkspaceView({
                   }
                 }}
                 placeholder="描述业务背景、核心用户流程、权限规则、异常处理与边界约束…"
-                className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3.5 py-2.5 text-[13px] leading-relaxed text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus:outline-none font-sans"
+                className="w-full rounded-md border border-[#30363D] bg-[#0D1117] px-3.5 py-2.5 text-[13px] leading-relaxed text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90 font-sans"
               />
               {fieldErrors.prdContent && (
                 <p role="alert" className="mt-1.5 text-[12px] text-[#F85149]">
@@ -1405,7 +1405,7 @@ export function PrdWorkspaceView({
                             })
                           }
                           placeholder="歧义标题"
-                          className="w-full rounded border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[13px] text-[#F0F6FC] focus:border-[#58A6FF] focus:outline-none"
+                          className="w-full rounded border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[13px] text-[#F0F6FC] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                         />
                         <textarea
                           rows={2}
@@ -1419,7 +1419,7 @@ export function PrdWorkspaceView({
                             })
                           }
                           placeholder="详细说明"
-                          className="w-full rounded border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[12px] text-[#C9D1D9] focus:border-[#58A6FF] focus:outline-none"
+                          className="w-full rounded border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[12px] text-[#C9D1D9] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                         />
                         <input
                           type="text"
@@ -1436,7 +1436,7 @@ export function PrdWorkspaceView({
                             })
                           }
                           placeholder="澄清建议 / 最终拍板口径"
-                          className="w-full rounded border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[12px] text-[#C9D1D9] focus:border-[#58A6FF] focus:outline-none"
+                          className="w-full rounded border border-[#30363D] bg-[#0D1117] px-3 py-1.5 text-[12px] text-[#C9D1D9] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                         />
                       </div>
                     ))
@@ -1497,7 +1497,7 @@ export function PrdWorkspaceView({
                             : prev
                         )
                       }
-                      className="w-full rounded border border-[#30363D] bg-[#0D1117] px-3 py-2 text-[13px] text-[#F0F6FC] leading-relaxed focus:border-[#58A6FF] focus:outline-none"
+                      className="w-full rounded border border-[#30363D] bg-[#0D1117] px-3 py-2 text-[13px] text-[#F0F6FC] leading-relaxed focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                     />
                     <div className="space-y-1.5">
                       <label className="block text-[12px] font-medium text-[#8B949E]">
@@ -1522,7 +1522,7 @@ export function PrdWorkspaceView({
                               : prev
                           )
                         }
-                        className="w-full rounded border border-[#30363D] bg-[#0D1117] px-3 py-2 text-[12px] text-[#C9D1D9] focus:border-[#58A6FF] focus:outline-none"
+                        className="w-full rounded border border-[#30363D] bg-[#0D1117] px-3 py-2 text-[12px] text-[#C9D1D9] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                       />
                     </div>
                   </>
@@ -2014,7 +2014,7 @@ export function PrdWorkspaceView({
                                 : prev
                             )
                           }
-                          className="w-full rounded border border-[#30363D] bg-[#0D1117] px-3 py-2 text-[13px] text-[#F0F6FC] leading-relaxed focus:border-[#58A6FF] focus:outline-none"
+                          className="w-full rounded border border-[#30363D] bg-[#0D1117] px-3 py-2 text-[13px] text-[#F0F6FC] leading-relaxed focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                         />
                       ) : (
                         <p className="text-[13px] text-[#C9D1D9] leading-relaxed">
@@ -2074,7 +2074,7 @@ export function PrdWorkspaceView({
                               : prev
                           )
                         }
-                        className="w-full rounded-md border border-[#30363D] bg-[#010409] p-4 font-mono text-[12px] leading-relaxed text-[#E6EDF3] focus:border-[#58A6FF] focus:outline-none"
+                        className="w-full rounded-md border border-[#30363D] bg-[#010409] p-4 font-mono text-[12px] leading-relaxed text-[#E6EDF3] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90"
                       />
                     ) : (
                       <TestDiffViewer

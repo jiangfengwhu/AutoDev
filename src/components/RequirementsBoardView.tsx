@@ -46,6 +46,7 @@ import {
 import type { BackgroundTask } from '../types/autodev';
 import { formatTokenCount } from '../lib/overviewMetrics';
 import { apiFetch } from '../lib/editAuthClient';
+import { Tab, TabList, TabPanel, Tabs } from './ui/Tabs';
 import { RequirementReportModal } from './RequirementReportModal';
 
 interface RequirementsBoardViewProps {
@@ -609,41 +610,38 @@ export function RequirementsBoardView({
 
       {/* Main 2-Tab Workbench: Historical Requirements + Manual Audit Logs */}
       <section className="rounded-md border border-[#30363D] bg-[#161B22] overflow-hidden">
-        <div className="px-5 py-3 border-b border-[#30363D] flex flex-wrap items-center justify-between gap-3">
-          <div
-            role="tablist"
-            aria-label="需求看板视图切换"
-            className="inline-flex items-center gap-1 rounded-md bg-[#0D1117] p-1 border border-[#30363D]"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'requirements'}
-              onClick={() => setActiveTab('requirements')}
-              className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap tabular-nums ${
-                activeTab === 'requirements'
-                  ? 'bg-[#21262D] text-[#F0F6FC]'
-                  : 'text-[#8B949E] hover:text-[#C9D1D9]'
-              }`}
+        <Tabs
+          value={activeTab}
+          onValueChange={(next) => setActiveTab(next as 'requirements' | 'audit')}
+        >
+          <div className="px-5 py-3 border-b border-[#30363D] flex flex-wrap items-center justify-between gap-3">
+            <TabList
+              aria-label="需求看板视图切换"
+              className="inline-flex items-center gap-1 rounded-md bg-[#0D1117] p-1 border border-[#30363D]"
             >
-              <ClipboardList className="h-3.5 w-3.5" />
-              <span>历史需求列表 ({board?.requirements.length ?? 0})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'audit'}
-              onClick={() => setActiveTab('audit')}
-              className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap tabular-nums ${
-                activeTab === 'audit'
-                  ? 'bg-[#21262D] text-[#F0F6FC]'
-                  : 'text-[#8B949E] hover:text-[#C9D1D9]'
-              }`}
-            >
-              <History className="h-3.5 w-3.5" />
-              <span>人工操作日志 ({board?.auditLogs.length ?? 0})</span>
-            </button>
-          </div>
+              <Tab
+                value="requirements"
+                className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap tabular-nums ${
+                  activeTab === 'requirements'
+                    ? 'bg-[#21262D] text-[#F0F6FC]'
+                    : 'text-[#8B949E] hover:text-[#C9D1D9]'
+                }`}
+              >
+                <ClipboardList className="h-3.5 w-3.5" />
+                <span>历史需求列表 ({board?.requirements.length ?? 0})</span>
+              </Tab>
+              <Tab
+                value="audit"
+                className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-[12px] font-medium transition-colors whitespace-nowrap tabular-nums ${
+                  activeTab === 'audit'
+                    ? 'bg-[#21262D] text-[#F0F6FC]'
+                    : 'text-[#8B949E] hover:text-[#C9D1D9]'
+                }`}
+              >
+                <History className="h-3.5 w-3.5" />
+                <span>人工操作日志 ({board?.auditLogs.length ?? 0})</span>
+              </Tab>
+            </TabList>
 
           {activeTab === 'requirements' ? (
             <div className="flex flex-wrap items-center gap-2.5">
@@ -656,7 +654,7 @@ export function RequirementsBoardView({
                   onChange={(e) => setReqQuery(e.target.value)}
                   aria-label="搜索历史需求"
                   placeholder="搜索标题、分支或 PR#…"
-                  className="rounded-md border border-[#30363D] bg-[#0D1117] pl-8 pr-3 py-1 text-[12px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus:outline-none w-[200px]"
+                  className="rounded-md border border-[#30363D] bg-[#0D1117] pl-8 pr-3 py-1 text-[12px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90 w-[200px]"
                 />
               </div>
 
@@ -704,7 +702,7 @@ export function RequirementsBoardView({
                   onChange={(e) => setAuditQuery(e.target.value)}
                   aria-label="搜索操作日志"
                   placeholder="搜索动作、分支或内容…"
-                  className="rounded-md border border-[#30363D] bg-[#0D1117] pl-8 pr-3 py-1 text-[12px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus:outline-none w-[200px]"
+                  className="rounded-md border border-[#30363D] bg-[#0D1117] pl-8 pr-3 py-1 text-[12px] text-[#F0F6FC] placeholder:text-[#6E7681] focus:border-[#58A6FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] focus-visible:ring-2 focus-visible:ring-white/90 w-[200px]"
                 />
               </div>
 
@@ -745,8 +743,7 @@ export function RequirementsBoardView({
         </div>
 
         {/* TAB 1: Historical Requirements Table */}
-        {activeTab === 'requirements' && (
-          <div className="bg-[#0D1117]">
+        <TabPanel value="requirements" className="bg-[#0D1117]">
             {filteredRequirements.length === 0 ? (
               <div className="px-6 py-12 text-center space-y-3">
                 <div className="text-[14px] font-medium text-[#F0F6FC]">
@@ -773,36 +770,38 @@ export function RequirementsBoardView({
                   <div className="divide-y divide-[#21262D] text-[12px]">
                     {filteredRequirements.map((item: RequirementBoardItem) => {
                       const expanded = expandedId === item.id;
+                      const panelId = `requirement-detail-${item.id}`;
                       const meta = REQUIREMENT_STATUS_META[item.status];
                       return (
                         <div key={item.id}>
                           <div
-                            role="button"
-                            tabIndex={0}
-                            aria-expanded={expanded}
-                            onClick={() => setExpandedId(expanded ? null : item.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                setExpandedId(expanded ? null : item.id);
-                              }
+                            onClick={(e) => {
+                              if ((e.target as HTMLElement).closest('a, button')) return;
+                              setExpandedId(expanded ? null : item.id);
                             }}
-                            className="grid grid-cols-[2rem_minmax(220px,2.1fr)_104px_162px_126px_112px_182px] items-center hover:bg-[#161B22]/80 cursor-pointer transition-colors"
+                            className="grid grid-cols-[2rem_minmax(220px,2.1fr)_104px_162px_126px_112px_182px] items-center hover:bg-[#161B22]/80 transition-colors"
                           >
-                            <div className="py-3 pl-5 pr-2 text-[#8B949E]">
-                              {expanded ? (
-                                <ChevronDown className="h-3.5 w-3.5" />
-                              ) : (
-                                <ChevronRight className="h-3.5 w-3.5" />
-                              )}
-                            </div>
+                            <button
+                              type="button"
+                              aria-expanded={expanded}
+                              aria-controls={panelId}
+                              onClick={() => setExpandedId(expanded ? null : item.id)}
+                              className="col-span-2 grid grid-cols-[2rem_minmax(0,1fr)] items-center text-left min-w-0 cursor-pointer rounded-sm"
+                            >
+                              <span className="py-3 pl-5 pr-2 text-[#8B949E]" aria-hidden="true">
+                                {expanded ? (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronRight className="h-3.5 w-3.5" />
+                                )}
+                              </span>
 
-                              <div className="py-3 px-3 min-w-0">
-                                <div className="font-medium text-[#F0F6FC] truncate">
+                              <span className="py-3 px-3 min-w-0 block">
+                                <span className="block font-medium text-[#F0F6FC] truncate">
                                   {item.title}
-                                </div>
-                                <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-[#8B949E] truncate">
-                                  <GitBranch className="h-3 w-3 shrink-0 text-[#58A6FF]" />
+                                </span>
+                                <span className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-[#8B949E] truncate">
+                                  <GitBranch className="h-3 w-3 shrink-0 text-[#58A6FF]" aria-hidden="true" />
                                   <span className="truncate">
                                     {item.branchName || item.defaultBranch}
                                   </span>
@@ -811,8 +810,9 @@ export function RequirementsBoardView({
                                       · 返工 {item.reworkCount} 次
                                     </span>
                                   )}
-                                </div>
-                              </div>
+                                </span>
+                              </span>
+                            </button>
 
                               <div className={`py-3 px-3 font-medium whitespace-nowrap ${meta.colorClass}`}>
                                 {meta.label}
@@ -944,6 +944,7 @@ export function RequirementsBoardView({
                                         <button
                                           type="button"
                                           onClick={() => setConfirmDeleteId(item.id)}
+                                          aria-label={`删除需求 ${item.title}`}
                                           title="删除该需求记录"
                                           className="inline-flex items-center text-[#8B949E] hover:text-[#FF7B72] transition-colors"
                                         >
@@ -957,7 +958,10 @@ export function RequirementsBoardView({
                             </div>
 
                             {expanded && (
-                              <div className="px-5 py-4 bg-[#010409] border-t border-[#21262D] space-y-4">
+                              <div
+                                id={panelId}
+                                className="px-5 py-4 bg-[#010409] border-t border-[#21262D] space-y-4"
+                              >
                                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                                   {/* Left: Requirement Metadata & Branch / Rework Trace */}
                                   <div className="lg:col-span-6 space-y-2.5">
@@ -1173,12 +1177,10 @@ export function RequirementsBoardView({
                   </div>
                 </div>
             )}
-          </div>
-        )}
+          </TabPanel>
 
         {/* TAB 2: Global Manual Operation Audit Logs */}
-        {activeTab === 'audit' && (
-          <div className="bg-[#0D1117]">
+        <TabPanel value="audit" className="bg-[#0D1117]">
             {filteredAuditLogs.length === 0 ? (
               <div className="px-6 py-12 text-center text-[12px] text-[#8B949E]">
                 当前筛选条件下暂无人工操作日志。
@@ -1245,8 +1247,8 @@ export function RequirementsBoardView({
                 </table>
               </div>
             )}
-          </div>
-        )}
+          </TabPanel>
+        </Tabs>
       </section>
 
       {reportTargetId && (

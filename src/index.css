@@ -9,6 +9,27 @@
 @layer base {
   :root {
     color-scheme: light;
+    --focus-ring-color: #2563eb;
+    --focus-ring-halo: #ffffff;
+  }
+
+  :where(
+    a,
+    button,
+    input,
+    select,
+    textarea,
+    summary,
+    [role="tab"],
+    [role="tabpanel"],
+    [role="button"],
+    [tabindex]:not([tabindex="-1"])
+  ):focus-visible {
+    outline: 2px solid var(--focus-ring-color);
+    outline-offset: 2px;
+    box-shadow:
+      0 0 0 2px var(--focus-ring-halo),
+      0 0 0 4px var(--focus-ring-color);
   }
 
   html,
@@ -716,10 +737,20 @@
 .village-pavilion-surface textarea:focus,
 .village-pavilion-surface select:focus {
   border-color: #2563eb;
-  outline: none;
   box-shadow:
     inset 0 1px 2px rgba(15, 23, 42, 0.03),
     0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+
+.village-pavilion-surface input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+.village-pavilion-surface textarea:focus-visible,
+.village-pavilion-surface select:focus-visible {
+  border-color: var(--focus-ring-color);
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 2px var(--focus-ring-halo),
+    0 0 0 4px var(--focus-ring-color);
 }
 
 .village-pavilion-surface thead th {

@@ -137,7 +137,7 @@ export function BackgroundTasksPanel({
         </header>
 
         {/* Scrollable Cleanroom Task Stream */}
-        <main className="flex-1 min-h-0 overflow-y-auto p-5 space-y-2.5 bg-[#F6F8FA]/68">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-2.5 bg-[#F6F8FA]/68">
           {showRunningAnalysis && runningAnalysisJob && (
             <button
               type="button"
@@ -234,7 +234,7 @@ export function BackgroundTasksPanel({
               );
             })
           )}
-        </main>
+        </div>
 
         {/* Compact Bottom Filter & Action Bar */}
         <footer className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 border-t border-[#E2E8F0]/85 bg-white/86">

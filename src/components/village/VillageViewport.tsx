@@ -212,7 +212,130 @@ export function VillageViewport({
       data-testid="village-viewport"
       className="relative w-screen h-screen overflow-hidden select-none bg-[#B6DCF6]"
     >
-      {/* Isolated WebGL Canvas Container */}
+      {/* =====================================================================
+          TOP STATUS HUD HEADER LANDMARK (Pipeline Counter, Brand, Clock, Mode)
+         ===================================================================== */}
+      <header
+        aria-label="自动研发村状态栏"
+        className="pointer-events-none fixed inset-x-0 top-0 z-20"
+      >
+        {/* TOP-LEFT MINIMAL PIPELINE COUNTER PILL */}
+        <div className="pointer-events-auto fixed top-4 left-4 z-20 flex flex-col gap-2">
+          <button
+            type="button"
+            data-testid="village-pipeline-counter"
+            onClick={() => onSelectStation('ST-00')}
+            className="inline-flex items-center gap-2.5 rounded-2xl bg-white/96 border border-[#E2E8F0] px-4 py-2.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] hover:bg-white transition-colors cursor-pointer text-left"
+          >
+            <span className="h-2.5 w-2.5 rounded-full bg-[#10B981] shrink-0" />
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-mono text-[22px] font-extrabold leading-none text-[#0F172A] tabular-nums">
+                {hud?.activePipelinesCount ?? 1}
+              </span>
+              <span className="text-[12.5px] font-semibold text-[#334155]">
+                条流水线运转中
+              </span>
+            </div>
+          </button>
+
+          <div className="inline-flex items-center gap-2 rounded-xl bg-white/92 border border-[#E2E8F0] px-3 py-1.5 shadow-[0_4px_14px_rgba(15,23,42,0.08)] text-[11px] text-[#475569]">
+            <h1 className="font-bold text-[#0F172A] text-[11px] leading-none">
+              AutoDev Studio
+            </h1>
+            <span className="text-[#CBD5E1]" aria-hidden="true">|</span>
+            <span className="font-mono text-[10.5px] text-[#2563EB] font-semibold">
+              {repoFullName}
+            </span>
+            <span className="text-[#CBD5E1]" aria-hidden="true">·</span>
+            <span className="font-mono text-[10.5px] tabular-nums">
+              成功率{' '}
+              {snapshot.st00.successRatePct !== null
+                ? `${snapshot.st00.successRatePct}%`
+                : '--'}
+            </span>
+          </div>
+        </div>
+
+        {/* TOP-RIGHT MINIMAL CLOCK & WEATHER CARD + MODE SWITCH */}
+        <div className="pointer-events-auto fixed top-4 right-4 z-20 flex flex-col items-end gap-2">
+          <div
+            data-testid="village-weather-card"
+            className="rounded-2xl bg-white/94 border border-white/80 px-4 py-2.5 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.14),0_2px_6px_rgba(15,23,42,0.05)] min-w-[176px]"
+          >
+            <div className="flex items-baseline justify-between gap-3">
+              <span
+                data-testid="live-local-time"
+                className="font-mono text-[26px] font-bold tracking-tight leading-none text-[#0F172A] tabular-nums"
+              >
+                {localClock.clockText}
+              </span>
+              <span
+                data-testid="live-local-date"
+                className="text-[11px] font-medium text-[#64748B]"
+              >
+                {localClock.dateText}
+              </span>
+            </div>
+            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11.5px] text-[#475569]">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <WeatherGlyph icon={atmo?.weatherIcon ?? 'sun'} />
+                <span>自动研发村 · {atmo?.weatherText ?? '晴'}</span>
+              </span>
+              <span className="font-mono font-bold text-[#0F172A] tabular-nums">
+                {atmo?.tempText ?? '26°'}
+              </span>
+            </div>
+          </div>
+
+          {/* Crisp Segmented Mode Toggle: [真实产线 / 演练演示] */}
+          <div
+            role="group"
+            aria-label="产线视图模式切换"
+            className="inline-flex items-center rounded-xl border border-white/80 bg-white/94 p-1 shadow-[0_10px_28px_-8px_rgba(15,23,42,0.14),0_2px_6px_rgba(15,23,42,0.05)]"
+          >
+            <button
+              type="button"
+              data-testid="mode-switch-real"
+              aria-pressed={factoryMode === 'real'}
+              onClick={() => onSwitchMode('real')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                factoryMode === 'real'
+                  ? 'bg-[#0F172A] text-white'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  factoryMode === 'real' ? 'bg-[#34D399]' : 'bg-[#94A3B8]'
+                }`}
+              />
+              <span>真实产线</span>
+            </button>
+            <button
+              type="button"
+              data-testid="mode-switch-demo"
+              aria-pressed={factoryMode === 'demo'}
+              onClick={() => onSwitchMode('demo')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                factoryMode === 'demo'
+                  ? 'bg-[#2563EB] text-white'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>演练演示</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main
+        id="main-workspace"
+        tabIndex={-1}
+        aria-label="自动研发村三维主工作区"
+        className="relative w-full h-full"
+      >
+        {/* Isolated WebGL Canvas Container */}
       <div
         ref={mountRef}
         data-testid="village-canvas-mount"
@@ -538,113 +661,9 @@ export function VillageViewport({
       )}
 
       {/* =====================================================================
-          TOP-LEFT MINIMAL PIPELINE COUNTER PILL (Video 00:34–00:53)
+          END MAIN WORKSPACE
          ===================================================================== */}
-      <div className="fixed top-4 left-4 z-20 flex flex-col gap-2">
-        <button
-          type="button"
-          data-testid="village-pipeline-counter"
-          onClick={() => onSelectStation('ST-00')}
-          className="inline-flex items-center gap-2.5 rounded-2xl bg-white/96 border border-[#E2E8F0] px-4 py-2.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] hover:bg-white transition-colors cursor-pointer text-left"
-        >
-          <span className="h-2.5 w-2.5 rounded-full bg-[#10B981] shrink-0" />
-          <div className="flex items-baseline gap-1.5">
-            <span className="font-mono text-[22px] font-extrabold leading-none text-[#0F172A] tabular-nums">
-              {hud?.activePipelinesCount ?? 1}
-            </span>
-            <span className="text-[12.5px] font-semibold text-[#334155]">
-              条流水线运转中
-            </span>
-          </div>
-        </button>
-
-        <div className="inline-flex items-center gap-2 rounded-xl bg-white/92 border border-[#E2E8F0] px-3 py-1.5 shadow-[0_4px_14px_rgba(15,23,42,0.08)] text-[11px] text-[#475569]">
-          <span className="font-bold text-[#0F172A]">AutoDev Studio</span>
-          <span className="text-[#CBD5E1]">|</span>
-          <span className="font-mono text-[10.5px] text-[#2563EB] font-semibold">
-            {repoFullName}
-          </span>
-          <span className="text-[#CBD5E1]">·</span>
-          <span className="font-mono text-[10.5px] tabular-nums">
-            成功率{' '}
-            {snapshot.st00.successRatePct !== null
-              ? `${snapshot.st00.successRatePct}%`
-              : '--'}
-          </span>
-        </div>
-      </div>
-
-      {/* =====================================================================
-          TOP-RIGHT MINIMAL CLOCK & WEATHER CARD + MODE SWITCH (Video 00:01–00:53)
-         ===================================================================== */}
-      <div className="fixed top-4 right-4 z-20 flex flex-col items-end gap-2">
-        <div
-          data-testid="village-weather-card"
-          className="rounded-2xl bg-white/94 border border-white/80 px-4 py-2.5 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.14),0_2px_6px_rgba(15,23,42,0.05)] min-w-[176px]"
-        >
-          <div className="flex items-baseline justify-between gap-3">
-            <span
-              data-testid="live-local-time"
-              className="font-mono text-[26px] font-bold tracking-tight leading-none text-[#0F172A] tabular-nums"
-            >
-              {localClock.clockText}
-            </span>
-            <span
-              data-testid="live-local-date"
-              className="text-[11px] font-medium text-[#64748B]"
-            >
-              {localClock.dateText}
-            </span>
-          </div>
-          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11.5px] text-[#475569]">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <WeatherGlyph icon={atmo?.weatherIcon ?? 'sun'} />
-              <span>自动研发村 · {atmo?.weatherText ?? '晴'}</span>
-            </span>
-            <span className="font-mono font-bold text-[#0F172A] tabular-nums">
-              {atmo?.tempText ?? '26°'}
-            </span>
-          </div>
-        </div>
-
-        {/* Crisp Segmented Mode Toggle: [真实产线 / 演练演示] */}
-        <div
-          role="group"
-          aria-label="产线视图模式切换"
-          className="inline-flex items-center rounded-xl border border-white/80 bg-white/94 p-1 shadow-[0_10px_28px_-8px_rgba(15,23,42,0.14),0_2px_6px_rgba(15,23,42,0.05)]"
-        >
-          <button
-            type="button"
-            data-testid="mode-switch-real"
-            onClick={() => onSwitchMode('real')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              factoryMode === 'real'
-                ? 'bg-[#0F172A] text-white'
-                : 'text-[#475569] hover:text-[#0F172A]'
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                factoryMode === 'real' ? 'bg-[#34D399]' : 'bg-[#94A3B8]'
-              }`}
-            />
-            <span>真实产线</span>
-          </button>
-          <button
-            type="button"
-            data-testid="mode-switch-demo"
-            onClick={() => onSwitchMode('demo')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              factoryMode === 'demo'
-                ? 'bg-[#2563EB] text-white'
-                : 'text-[#475569] hover:text-[#0F172A]'
-            }`}
-          >
-            <Sparkles className="h-3 w-3" />
-            <span>演练演示</span>
-          </button>
-        </div>
-      </div>
+      </main>
     </div>
   );
 }

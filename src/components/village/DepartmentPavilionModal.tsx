@@ -120,7 +120,7 @@ export function DepartmentPavilionModal({
         </button>
 
         {/* Operational Department Workspace */}
-        <main
+        <div
           data-testid="pavilion-workspace"
           data-edit-locked={isEditUnlocked ? 'false' : 'true'}
           onSubmitCapture={guardFormSubmit}
@@ -165,7 +165,7 @@ export function DepartmentPavilionModal({
             </div>
           )}
           {children}
-        </main>
+        </div>
 
         {/* Compact Bottom Action Console */}
         <footer
