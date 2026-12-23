@@ -3628,5 +3628,170 @@ test('41. Signal full-planning PRD builder, feedback source extraction, official
   assert.equal(summary.fixingErrorGroupsCount, 2);
 });
 
+test('42. Target repo (atd-v1) push master switch defaults OFF, guards all commit/PR/ref/workflow paths, and blocks before fetch', async () => {
+  const {
+    DEFAULT_REPO_PUSH_ENABLED,
+    isProtectedTargetRepo,
+    isTargetRepoCommitMutation,
+    formatRepoPushBlockedError,
+  } = await import('./repoPushGuard');
+  const {
+    getRepoPushConfigState,
+    isRepoPushEnabled,
+    setRepoPushEnabled,
+    assertRepoPushEnabled,
+    resetRepoPushConfigForTest,
+  } = await import('../../server/repoPushConfigStore');
+  const {
+    commitFilesToBranchAtomic,
+    dispatchAgyWorkflow,
+    dispatchAgyPlanWorkflow,
+  } = await import('../../server/githubService');
+  const {
+    getGitHubStatePersistenceStatus,
+    forcePushAllLocalStateToGitHub,
+  } = await import('../../server/githubStateStore');
+
+  assert.equal(DEFAULT_REPO_PUSH_ENABLED, false);
+  assert.equal(isProtectedTargetRepo('jiangfengwhu/atd-v1'), true);
+  assert.equal(isProtectedTargetRepo('JIANGFENGWHU/ATD-V1'), true);
+  assert.equal(isProtectedTargetRepo('jiangfengwhu/other-repo'), false);
+
+  // 1) Pure path classifier catches every commit/branch/PR/workflow mutation on jiangfengwhu/atd-v1
+  const blockedCases: Array<[string, string, string]> = [
+    ['/repos/jiangfengwhu/atd-v1/contents/README.md', 'PUT', 'contents_commit'],
+    ['/repos/jiangfengwhu/atd-v1/contents/old.ts', 'DELETE', 'contents_commit'],
+    ['/repos/jiangfengwhu/atd-v1/git/blobs', 'POST', 'git_object_commit'],
+    ['/repos/jiangfengwhu/atd-v1/git/trees', 'POST', 'git_object_commit'],
+    ['/repos/jiangfengwhu/atd-v1/git/commits', 'POST', 'git_object_commit'],
+    ['/repos/jiangfengwhu/atd-v1/git/refs', 'POST', 'git_ref_mutation'],
+    ['/repos/jiangfengwhu/atd-v1/git/refs/heads/autodev-state', 'PATCH', 'git_ref_mutation'],
+    ['/repos/jiangfengwhu/atd-v1/git/refs/heads/feat/test', 'DELETE', 'git_ref_mutation'],
+    ['/repos/jiangfengwhu/atd-v1/pulls', 'POST', 'pull_request_create'],
+    ['/repos/jiangfengwhu/atd-v1/pulls/42/merge', 'PUT', 'pr_merge_commit'],
+    ['/repos/jiangfengwhu/atd-v1/merges', 'POST', 'pr_merge_commit'],
+    ['/repos/jiangfengwhu/atd-v1/actions/workflows/autodev-agy.yml/dispatches', 'POST', 'workflow_code_push_dispatch'],
+    ['/repos/jiangfengwhu/atd-v1/actions/workflows/autodev-plan.yml/dispatches', 'POST', 'workflow_code_push_dispatch'],
+  ];
+  for (const [apiPath, method, expectedCategory] of blockedCases) {
+    const check = isTargetRepoCommitMutation(apiPath, method);
+    assert.equal(check.isCommitMutation, true, `expected ${method} ${apiPath} to be blocked`);
+    assert.equal(check.category, expectedCategory);
+  }
+
+  // 2) Read-only GET requests, PR comments, non-code-push deploy workflow, and other repos are NOT blocked
+  const allowedCases: Array<[string, string]> = [
+    ['/repos/jiangfengwhu/atd-v1/contents/README.md', 'GET'],
+    ['/repos/jiangfengwhu/atd-v1/git/ref/heads/main', 'GET'],
+    ['/repos/jiangfengwhu/atd-v1/pulls', 'GET'],
+    ['/repos/jiangfengwhu/atd-v1/issues/10/comments', 'POST'],
+    ['/repos/jiangfengwhu/atd-v1/actions/workflows/cloudflare-deploy.yml/dispatches', 'POST'],
+    ['/repos/jiangfengwhu/other-repo/contents/README.md', 'PUT'],
+  ];
+  for (const [apiPath, method] of allowedCases) {
+    const check = isTargetRepoCommitMutation(apiPath, method);
+    assert.equal(check.isCommitMutation, false, `expected ${method} ${apiPath} to be allowed`);
+  }
+
+  // 3) Runtime config store defaults to OFF, supports env override and runtime toggle
+  const prevEnv = process.env.AUTODEV_ALLOW_REPO_PUSH;
+  const prevGhToken = process.env.GITHUB_TOKEN;
+  const origFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  try {
+    delete process.env.AUTODEV_ALLOW_REPO_PUSH;
+    process.env.GITHUB_TOKEN = 'ghp_unit_test_dummy_token_for_repo_push_guard';
+    resetRepoPushConfigForTest();
+
+    const defaultState = getRepoPushConfigState();
+    assert.equal(defaultState.enabled, false);
+    assert.equal(defaultState.targetRepoFullName, 'jiangfengwhu/atd-v1');
+    assert.equal(defaultState.source, 'default_disabled');
+    assert.equal(isRepoPushEnabled(), false);
+    assert.throws(
+      () => assertRepoPushEnabled('测试推送'),
+      (err: unknown) => err instanceof Error && err.message.includes('已禁用')
+    );
+    assert.ok(formatRepoPushBlockedError('提交代码').includes('jiangfengwhu/atd-v1'));
+
+    // State store reports pushDisabled=true and rejects manual push when OFF
+    const persistStatus = getGitHubStatePersistenceStatus();
+    assert.equal(persistStatus.pushDisabled, true);
+    assert.equal(persistStatus.enabled, false);
+
+    // Stub fetch so any accidental network call fails loudly
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      throw new Error('fetch must not be called when repo push is disabled');
+    }) as typeof fetch;
+
+    await assert.rejects(
+      () =>
+        commitFilesToBranchAtomic({
+          owner: 'jiangfengwhu',
+          repo: 'atd-v1',
+          branch: 'main',
+          files: [{ path: 'test.txt', content: 'blocked' }],
+          commitMessage: 'should not commit',
+        }),
+      /已禁用/
+    );
+    await assert.rejects(
+      () =>
+        dispatchAgyWorkflow({
+          owner: 'jiangfengwhu',
+          repo: 'atd-v1',
+          prBranch: 'feat/test',
+          runId: 'run-test',
+          prNumber: 1,
+        }),
+      /已禁用/
+    );
+    await assert.rejects(
+      () =>
+        dispatchAgyPlanWorkflow({
+          owner: 'jiangfengwhu',
+          repo: 'atd-v1',
+          jobId: 'job-test',
+          channelBranch: 'autodev-plan-channel',
+        }),
+      /已禁用/
+    );
+    await assert.rejects(
+      () => forcePushAllLocalStateToGitHub({}, 'unit-test'),
+      /已禁用/
+    );
+    assert.equal(fetchCalls, 0, 'blocked repo push operations must not invoke network fetch');
+
+    // Env override works when no runtime override exists
+    process.env.AUTODEV_ALLOW_REPO_PUSH = '1';
+    resetRepoPushConfigForTest();
+    assert.equal(getRepoPushConfigState().enabled, true);
+    assert.equal(getRepoPushConfigState().source, 'env_override');
+
+    // Runtime toggle overrides env and persists cleanly
+    const toggledOff = setRepoPushEnabled(false, 'ui');
+    assert.equal(toggledOff.enabled, false);
+    assert.equal(toggledOff.source, 'runtime_override');
+    const toggledOn = setRepoPushEnabled(true, 'ui');
+    assert.equal(toggledOn.enabled, true);
+    assert.equal(toggledOn.source, 'runtime_override');
+    assert.doesNotThrow(() => assertRepoPushEnabled('允许测试'));
+  } finally {
+    globalThis.fetch = origFetch;
+    if (prevEnv === undefined) {
+      delete process.env.AUTODEV_ALLOW_REPO_PUSH;
+    } else {
+      process.env.AUTODEV_ALLOW_REPO_PUSH = prevEnv;
+    }
+    if (prevGhToken === undefined) {
+      delete process.env.GITHUB_TOKEN;
+    } else {
+      process.env.GITHUB_TOKEN = prevGhToken;
+    }
+    resetRepoPushConfigForTest();
+  }
+});
+
 
 

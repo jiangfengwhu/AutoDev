@@ -3,7 +3,9 @@ import fs from 'fs';
 import path from 'path';
 import { FIXED_TARGET_REPO } from '../src/lib/workflowBuilder.ts';
 import { parseRepoFullName } from '../src/lib/taskGraph.ts';
+import { formatRepoPushBlockedError, isProtectedTargetRepo } from '../src/lib/repoPushGuard.ts';
 import { githubRequest } from './githubService.ts';
+import { isRepoPushEnabled } from './repoPushConfigStore.ts';
 
 export const AUTODEV_STATE_BRANCH = 'autodev-state';
 
@@ -65,6 +67,7 @@ const FLUSH_DEBOUNCE_MS = 4500;
 
 export interface GitHubStatePersistenceStatus {
   enabled: boolean;
+  pushDisabled: boolean;
   repoFullName: string;
   branch: string;
   hydrated: boolean;
@@ -110,9 +113,15 @@ function getRepoTarget(): { owner: string; repo: string; token: string } | null 
   return { owner: parsed.owner, repo: parsed.name, token };
 }
 
+function isStatePushBlocked(): boolean {
+  return isProtectedTargetRepo(configuredRepoFullName) && !isRepoPushEnabled();
+}
+
 export function getGitHubStatePersistenceStatus(): GitHubStatePersistenceStatus {
+  const pushDisabled = isStatePushBlocked();
   return {
-    enabled: Boolean(process.env.GITHUB_TOKEN?.trim()),
+    enabled: Boolean(process.env.GITHUB_TOKEN?.trim()) && !pushDisabled,
+    pushDisabled,
     repoFullName: configuredRepoFullName,
     branch: AUTODEV_STATE_BRANCH,
     hydrated,
@@ -130,8 +139,9 @@ export function getGitHubStatePersistenceStatus(): GitHubStatePersistenceStatus 
 async function ensureStateBranchExists(
   token: string,
   owner: string,
-  repo: string
-): Promise<{ headSha: string; treeSha: string; created: boolean }> {
+  repo: string,
+  options?: { readOnly?: boolean }
+): Promise<{ headSha: string; treeSha: string; created: boolean } | null> {
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   try {
     const ref = await githubRequest<{ object: { sha: string } }>(
@@ -149,6 +159,10 @@ async function ensureStateBranchExists(
     if (!msg.includes('(404)')) {
       throw err;
     }
+  }
+
+  if (options?.readOnly || isStatePushBlocked()) {
+    return null;
   }
 
   // Create an isolated orphan branch (parents: []) exclusively for AutoDev control-plane state
@@ -246,7 +260,19 @@ export async function hydrateGitHubStateStores(options?: {
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
   try {
-    const branchInfo = await ensureStateBranchExists(token, owner, repo);
+    const branchInfo = await ensureStateBranchExists(token, owner, repo, {
+      readOnly: isStatePushBlocked(),
+    });
+    if (!branchInfo) {
+      hydrated = true;
+      hydratedAt = new Date().toISOString();
+      lastError = null;
+      return {
+        hydrated: true,
+        restoredKeys: [],
+        createdBranch: false,
+      };
+    }
     const treeData = await githubRequest<{
       tree?: Array<{ path: string; type: string; sha: string }>;
     }>(token, `${repoPath}/git/trees/${branchInfo.treeSha}?recursive=1`, {
@@ -324,6 +350,7 @@ export async function hydrateGitHubStateStores(options?: {
  */
 export function scheduleGitHubStateSync(key: PersistedStateKey, data: unknown): void {
   if (!process.env.GITHUB_TOKEN?.trim()) return;
+  if (isStatePushBlocked()) return;
   const serialized = JSON.stringify(data, null, 2);
   const digest = sha256(serialized);
 
@@ -385,6 +412,9 @@ async function performAtomicCommit(
   // Retry once on fast-forward conflict (422)
   for (let attempt = 0; attempt < 2; attempt++) {
     const branchInfo = await ensureStateBranchExists(token, owner, repo);
+    if (!branchInfo) {
+      return;
+    }
 
     const newTree = await githubRequest<{ sha: string }>(token, `${repoPath}/git/trees`, {
       method: 'POST',
@@ -449,6 +479,11 @@ export async function flushGitHubStateNow(reason = 'manual'): Promise<GitHubStat
     flushTimer = null;
   }
 
+  if (isStatePushBlocked()) {
+    pendingPayloads.clear();
+    return getGitHubStatePersistenceStatus();
+  }
+
   if (activeFlushPromise) {
     await activeFlushPromise;
     if (pendingPayloads.size === 0) {
@@ -501,6 +536,14 @@ export async function forcePushAllLocalStateToGitHub(
   snapshots: Partial<Record<PersistedStateKey, unknown>>,
   reason = 'force-sync'
 ): Promise<GitHubStatePersistenceStatus> {
+  if (isStatePushBlocked()) {
+    throw new Error(
+      formatRepoPushBlockedError(
+        `同步状态到 ${AUTODEV_STATE_BRANCH} 分支`,
+        configuredRepoFullName
+      )
+    );
+  }
   const keys = Object.keys(snapshots) as PersistedStateKey[];
   for (const key of keys) {
     if (snapshots[key] === undefined) continue;

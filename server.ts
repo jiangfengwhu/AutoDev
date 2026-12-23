@@ -10,7 +10,6 @@ import {
   createSpecDraftPr,
   dispatchAgyWorkflow,
   dispatchCloudflareDeployWorkflow,
-  ensureWorkflowsUpToDate,
   extractCodingOutputFromLiveLogFallback,
   fetchLiveAgyStreamIndex,
   fetchRepoContextSnapshot,
@@ -55,6 +54,12 @@ import {
   reloadAiModelConfigFromDisk,
   updateAiModelConfig,
 } from './server/aiModelConfigStore.ts';
+import {
+  getRepoPushConfigState,
+  isRepoPushEnabled,
+  setRepoPushEnabled,
+} from './server/repoPushConfigStore.ts';
+import { formatRepoPushBlockedError } from './src/lib/repoPushGuard.ts';
 import { isValidShushengModelId } from './src/lib/shushengProtocol.ts';
 import { validateBackupBaseUrl } from './src/lib/aiModelConfig.ts';
 import {
@@ -417,6 +422,36 @@ async function startServer() {
       detail: `更新 AI 模型配置：Gemini(${updated.config.geminiPrimaryModel} / ${updated.config.geminiFallbackModel} / ${updated.config.geminiDecisionModel}) · 备用(${updated.config.backupProviderName} · ${updated.config.backupModel})`,
     });
     res.json({ config: updated.config, shusheng });
+  });
+
+  // Target repository (jiangfengwhu/atd-v1) commit/push master switch (default: OFF)
+  app.get('/api/settings/repo-push', (_req, res) => {
+    res.json({
+      repoPush: getRepoPushConfigState(),
+      statePersistence: getGitHubStatePersistenceStatus(),
+    });
+  });
+
+  app.put('/api/settings/repo-push', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof body.enabled !== 'boolean') {
+      res.status(400).json({ error: '请提供布尔字段 enabled（true 开启 / false 禁用）' });
+      return;
+    }
+    const updated = setRepoPushEnabled(body.enabled, 'ui');
+    appendAuditLog({
+      category: 'execution',
+      action: 'repo_push_config_updated',
+      repoFullName: FIXED_TARGET_REPO.fullName,
+      detail: updated.enabled
+        ? `已开启目标仓库 ${FIXED_TARGET_REPO.fullName} 的代码推送开关（允许提交 commit / 分支 / PR / 状态同步）`
+        : `已禁用目标仓库 ${FIXED_TARGET_REPO.fullName} 的所有代码推送与 commit 写入（仅保留只读查询与本地持久化）`,
+    });
+    res.json({
+      ok: true,
+      repoPush: updated,
+      statePersistence: getGitHubStatePersistenceStatus(),
+    });
   });
 
   // Protected live model discovery probe for candidate or saved OpenAI-compatible backup provider
@@ -1678,20 +1713,31 @@ async function startServer() {
     });
   });
 
-  // GitHub API rate-limit telemetry + autodev-state branch persistence status
+  // GitHub API rate-limit telemetry + autodev-state branch persistence status + repo-push switch state
   app.get('/api/github/rate-limit', async (req, res) => {
     const forceRefresh = String(req.query.refresh || '') === '1';
     const rateLimit = await getGitHubRateLimitSnapshot(forceRefresh);
     const statePersistence = getGitHubStatePersistenceStatus();
+    const repoPush = getRepoPushConfigState();
     res.json({
       rateLimit,
       statePersistence,
+      repoPush,
     });
   });
 
   // Force sync local state to/from GitHub `autodev-state` orphan branch
   app.post('/api/admin/state/sync', async (req, res) => {
     const direction = String(req.body?.direction || 'push');
+    if (direction !== 'pull' && !isRepoPushEnabled()) {
+      res.status(403).json({
+        ok: false,
+        error: formatRepoPushBlockedError('同步状态至 autodev-state 分支', FIXED_TARGET_REPO.fullName),
+        statePersistence: getGitHubStatePersistenceStatus(),
+        repoPush: getRepoPushConfigState(),
+      });
+      return;
+    }
 
     const executeStateSync = async () => {
       if (direction === 'pull') {
@@ -4322,51 +4368,34 @@ async function startServer() {
     void hydratePromise.finally(() => {
       resumeRunningVpsPlanJobs();
       if (process.env.GITHUB_TOKEN?.trim()) {
-        ensureWorkflowsUpToDate({
-          owner: FIXED_TARGET_REPO.owner,
-          repo: FIXED_TARGET_REPO.name,
-          baseBranch: FIXED_TARGET_REPO.defaultBranch,
-        })
+        syncAtdV1SignalsInfra()
           .then((res) => {
-            if (res.changed) {
-              console.log(
-                `[AutoDev] Auto-synced latest workflows to ${FIXED_TARGET_REPO.fullName}@${FIXED_TARGET_REPO.defaultBranch}`
-              );
-            }
+            const ghSecretsSummary =
+              res.githubSecretsUpdated.length > 0
+                ? res.githubSecretsUpdated.join(',')
+                : res.githubSecretsSkippedReason
+                  ? `skipped(${res.githubSecretsSkippedReason})`
+                  : 'none';
+            console.log(
+              `[AutoDev Signals] Synced atd-v1 infra (workflow=${res.workflowSynced}, feedbackBridge=${res.feedbackBridgeSynced}, ghSecrets=${ghSecretsSummary}, cfSecrets=${res.cloudflareSecretsUpdated.join(',') || 'none'}${res.errors.length ? `, errors=${res.errors.join(' | ')}` : ''})`
+            );
+            void reconcileLaunchedFeedbackReplies()
+              .then((rec) => {
+                if (rec.replied > 0) {
+                  console.log(
+                    `[AutoDev Signals] Backfilled ${rec.replied}/${rec.checked} launched @官方反馈 post reply(s).`
+                  );
+                }
+              })
+              .catch((recErr) => {
+                console.warn(
+                  '[AutoDev Signals] Feedback reply reconciliation skipped:',
+                  recErr?.message || recErr
+                );
+              });
           })
           .catch((err) => {
-            console.warn('[AutoDev] Background workflow auto-sync skipped:', err?.message || err);
-          })
-          .finally(() => {
-            syncAtdV1SignalsInfra()
-              .then((res) => {
-                const ghSecretsSummary =
-                  res.githubSecretsUpdated.length > 0
-                    ? res.githubSecretsUpdated.join(',')
-                    : res.githubSecretsSkippedReason
-                      ? `skipped(${res.githubSecretsSkippedReason})`
-                      : 'none';
-                console.log(
-                  `[AutoDev Signals] Synced atd-v1 infra (workflow=${res.workflowSynced}, feedbackBridge=${res.feedbackBridgeSynced}, ghSecrets=${ghSecretsSummary}, cfSecrets=${res.cloudflareSecretsUpdated.join(',') || 'none'}${res.errors.length ? `, errors=${res.errors.join(' | ')}` : ''})`
-                );
-                void reconcileLaunchedFeedbackReplies()
-                  .then((rec) => {
-                    if (rec.replied > 0) {
-                      console.log(
-                        `[AutoDev Signals] Backfilled ${rec.replied}/${rec.checked} launched @官方反馈 post reply(s).`
-                      );
-                    }
-                  })
-                  .catch((recErr) => {
-                    console.warn(
-                      '[AutoDev Signals] Feedback reply reconciliation skipped:',
-                      recErr?.message || recErr
-                    );
-                  });
-              })
-              .catch((err) => {
-                console.warn('[AutoDev Signals] Background atd-v1 infra sync skipped:', err?.message || err);
-              });
+            console.warn('[AutoDev Signals] Background atd-v1 infra sync skipped:', err?.message || err);
           });
       }
     });

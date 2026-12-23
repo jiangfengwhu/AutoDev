@@ -11,10 +11,13 @@ import {
   Gauge,
   GitBranch,
   Inbox,
+  Lock,
   RefreshCw,
   RotateCcw,
   Server,
   Settings2,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   UploadCloud,
   Wrench,
@@ -26,6 +29,7 @@ import type {
   SelectedTargetRepo,
 } from '../types/autodev';
 import type { SignalsDashboardPayload } from '../lib/signalsEngine';
+import type { RepoPushConfigState } from '../lib/repoPushGuard';
 import { FIXED_TARGET_REPO } from '../lib/workflowBuilder';
 import { apiFetch } from '../lib/editAuthClient';
 import { OverviewDashboard } from './OverviewDashboard';
@@ -77,6 +81,7 @@ interface RateLimitAndPersistenceResponse {
   };
   statePersistence: {
     enabled: boolean;
+    pushDisabled?: boolean;
     repoFullName: string;
     branch: string;
     hydrated: boolean;
@@ -89,6 +94,7 @@ interface RateLimitAndPersistenceResponse {
     totalFlushes: number;
     coalescedWritesSaved: number;
   };
+  repoPush?: RepoPushConfigState;
 }
 
 function formatShortTime(iso: string | null | undefined): string {
@@ -124,6 +130,15 @@ export function EnvironmentView({
   const [signalsState, setSignalsState] = useState<SignalsDashboardPayload | null>(null);
   const [syncingState, setSyncingState] = useState(false);
   const [showAiConfigModal, setShowAiConfigModal] = useState(false);
+  const [repoPushConfig, setRepoPushConfig] = useState<RepoPushConfigState>({
+    enabled: false,
+    source: 'default_disabled',
+    targetRepoFullName: FIXED_TARGET_REPO.fullName,
+    envAllowRepoPush: false,
+    updatedAt: null,
+    updatedBy: null,
+  });
+  const [savingRepoPush, setSavingRepoPush] = useState(false);
 
   // Danger Zone clean-slate reset & wipe-repo-code state
   const [showResetPanel, setShowResetPanel] = useState(false);
@@ -175,11 +190,28 @@ export function EnvironmentView({
       if (res.ok) {
         const data = (await res.json()) as RateLimitAndPersistenceResponse;
         setTelemetry(data);
+        if (data.repoPush) {
+          setRepoPushConfig(data.repoPush);
+        }
       }
     } catch {
       // non-fatal
     } finally {
       setTelemetryLoading(false);
+    }
+  }, []);
+
+  const fetchRepoPushConfig = useCallback(async () => {
+    try {
+      const res = await fetch('/api/settings/repo-push');
+      if (res.ok) {
+        const data = (await res.json()) as { repoPush?: RepoPushConfigState };
+        if (data.repoPush) {
+          setRepoPushConfig(data.repoPush);
+        }
+      }
+    } catch {
+      // non-fatal
     }
   }, []);
 
@@ -197,7 +229,8 @@ export function EnvironmentView({
 
   useEffect(() => {
     fetchSignalsSummary();
-  }, [fetchSignalsSummary, refreshNonce]);
+    fetchRepoPushConfig();
+  }, [fetchSignalsSummary, fetchRepoPushConfig, refreshNonce]);
 
   useEffect(() => {
     if (status?.github.connected) {
@@ -211,6 +244,40 @@ export function EnvironmentView({
       setOverviewRefreshSignal((prev) => prev + 1);
     }
   }, [refreshNonce]);
+
+  const handleToggleRepoPush = async (nextEnabled: boolean) => {
+    setSavingRepoPush(true);
+    try {
+      const res = await apiFetch('/api/settings/repo-push', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.error || `HTTP ${res.status}`);
+      }
+      if (json.repoPush) {
+        setRepoPushConfig(json.repoPush as RepoPushConfigState);
+      }
+      if (status?.github.connected) {
+        await fetchTelemetry(false);
+      }
+      onSuccessToast(
+        nextEnabled
+          ? `已开启目标仓库 ${targetFullName} 的代码推送开关，允许执行提交与分支写入`
+          : `已禁用目标仓库 ${targetFullName} 的所有代码推送与 commit 写入`,
+        nextEnabled ? '仓库推送已开启' : '仓库推送已禁用'
+      );
+    } catch (err) {
+      onErrorToast(
+        err instanceof Error ? err.message : '更新目标仓库推送开关失败',
+        '开关切换失败'
+      );
+    } finally {
+      setSavingRepoPush(false);
+    }
+  };
 
   const handleManualStateSync = async () => {
     setSyncingState(true);
@@ -361,6 +428,13 @@ export function EnvironmentView({
   const shushengConfigured = Boolean(status?.shusheng?.configured);
   const shushengOk = Boolean(status?.shusheng?.connected);
   const feishuOk = Boolean(status?.feishu?.configured);
+  const repoPushEnabled = Boolean(repoPushConfig.enabled);
+  const repoPushSourceLabel =
+    repoPushConfig.source === 'runtime_override'
+      ? '手动切换'
+      : repoPushConfig.source === 'env_override'
+        ? '环境变量 AUTODEV_ALLOW_REPO_PUSH'
+        : '默认关闭';
 
   return (
     <div className="space-y-5">
@@ -611,6 +685,40 @@ export function EnvironmentView({
               {loading && !status ? '检测中' : feishuOk ? '已接入' : '未配置'}
             </span>
           </span>
+
+          {/* Target Repo Push Guard Status */}
+          <span
+            data-testid="env-repo-push-status"
+            title={
+              repoPushEnabled
+                ? `已允许向 ${targetFullName} 推送 commit、分支与状态同步`
+                : `已禁用向 ${targetFullName} 推送任何 commit（默认关闭；可在下方推送总开关卡片切换）`
+            }
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
+              repoPushEnabled
+                ? 'border-[#3FB950]/40 bg-[#3FB950]/10'
+                : 'border-[#D29922]/40 bg-[#D29922]/10'
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full shrink-0 ${
+                repoPushEnabled ? 'bg-[#3FB950]' : 'bg-[#D29922]'
+              }`}
+            />
+            <Lock
+              className={`h-3 w-3 shrink-0 ${
+                repoPushEnabled ? 'text-[#3FB950]' : 'text-[#D29922]'
+              }`}
+            />
+            <span className="font-semibold text-[#F0F6FC]">仓库推送</span>
+            <span
+              className={`font-mono ${
+                repoPushEnabled ? 'text-[#3FB950]' : 'text-[#D29922]'
+              }`}
+            >
+              {repoPushEnabled ? '已开启' : '已禁用'}
+            </span>
+          </span>
         </div>
       </div>
 
@@ -701,6 +809,78 @@ export function EnvironmentView({
         )}
       </section>
 
+      {/* Master Switch: Target Repo Push / Commit Protection */}
+      <section
+        data-testid="env-repo-push-card"
+        aria-label="目标仓库代码推送总开关"
+        className={`rounded-md border px-5 py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4 ${
+          repoPushEnabled
+            ? 'border-[#3FB950]/40 bg-[#161B22]'
+            : 'border-[#D29922]/45 bg-[#161B22]'
+        }`}
+      >
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            {repoPushEnabled ? (
+              <ShieldCheck className="h-4 w-4 text-[#3FB950] shrink-0" />
+            ) : (
+              <ShieldAlert className="h-4 w-4 text-[#D29922] shrink-0" />
+            )}
+            <h2 className="text-[14px] font-semibold text-[#F0F6FC]">
+              目标仓库代码推送总开关（{repoPushConfig.targetRepoFullName}）
+            </h2>
+            <span
+              className={`font-mono text-[11px] px-2 py-0.5 rounded border ${
+                repoPushEnabled
+                  ? 'border-[#3FB950]/40 bg-[#3FB950]/10 text-[#3FB950]'
+                  : 'border-[#D29922]/40 bg-[#D29922]/10 text-[#E3B341]'
+              }`}
+            >
+              {repoPushEnabled ? '已开启推送' : '已禁用推送 · 只读保护'}
+            </span>
+            <span className="font-mono text-[11px] text-[#8B949E]">
+              来源：{repoPushSourceLabel}
+              {repoPushConfig.updatedAt
+                ? ` · 更新于 ${formatShortTime(repoPushConfig.updatedAt)}`
+                : ''}
+            </span>
+          </div>
+          <p className="text-[12px] text-[#8B949E] leading-relaxed">
+            {repoPushEnabled
+              ? `当前已手动放行对 ${repoPushConfig.targetRepoFullName} 的 commit 提交、分支/PR 变更、autodev-state 状态分支同步及编码 Workflow 派发。`
+              : `默认关闭：已拦截全部向 ${repoPushConfig.targetRepoFullName} 推送 commit、修改文件、建删分支、创建/合并 PR、写入 autodev-state 及派发写码 Workflow 的程序路径；只读查询、AI 策划与本地 .autodev-data/ 持久化不受影响。`}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          <span className="text-[12px] font-mono text-[#C9D1D9]">
+            {repoPushEnabled ? '允许推送' : '禁止推送'}
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={repoPushEnabled}
+            aria-label={`切换目标仓库 ${repoPushConfig.targetRepoFullName} 代码推送总开关`}
+            data-testid="repo-push-toggle"
+            disabled={savingRepoPush}
+            onClick={() => handleToggleRepoPush(!repoPushEnabled)}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer disabled:opacity-50 ${
+              repoPushEnabled
+                ? 'border-emerald-600 bg-emerald-600'
+                : 'border-slate-300 bg-slate-200'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full shadow-sm transition-transform ${
+                repoPushEnabled
+                  ? 'translate-x-5 bg-white'
+                  : 'translate-x-1 bg-slate-500'
+              }`}
+            />
+          </button>
+        </div>
+      </section>
+
       {/* Dedicated Danger Zone: State Persistence, GitHub API Quota, Clean-Slate Reset & Wipe Repo Code */}
       <section
         aria-label="危险区：状态持久化、API 配额与测试清库"
@@ -720,7 +900,12 @@ export function EnvironmentView({
             <button
               type="button"
               onClick={handleManualStateSync}
-              disabled={syncingState || !status?.github.connected}
+              disabled={syncingState || !status?.github.connected || !repoPushEnabled}
+              title={
+                !repoPushEnabled
+                  ? `已禁用向 ${repoPushConfig.targetRepoFullName} 推送 commit，请先开启上方「目标仓库代码推送总开关」`
+                  : undefined
+              }
               className="inline-flex items-center gap-1.5 rounded-md border border-[#30363D] bg-[#21262D] px-3 py-1.5 text-[12px] font-medium text-[#C9D1D9] hover:bg-[#30363D] hover:text-[#F0F6FC] disabled:opacity-50 transition-colors whitespace-nowrap"
             >
               <UploadCloud className={`h-3.5 w-3.5 ${syncingState ? 'animate-pulse' : ''}`} />
@@ -742,7 +927,12 @@ export function EnvironmentView({
             <button
               type="button"
               onClick={handleOpenWipeRepoPreset}
-              disabled={resetting || !status?.github.connected}
+              disabled={resetting || !status?.github.connected || !repoPushEnabled}
+              title={
+                !repoPushEnabled
+                  ? `已禁用向 ${repoPushConfig.targetRepoFullName} 推送 commit，请先开启上方「目标仓库代码推送总开关」`
+                  : undefined
+              }
               className="inline-flex items-center gap-1.5 rounded-md bg-[#DA3633] border border-[#F85149]/60 px-3 py-1.5 text-[12px] font-medium text-[#F0F6FC] hover:bg-[#F85149] disabled:opacity-50 transition-colors whitespace-nowrap"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -761,14 +951,24 @@ export function EnvironmentView({
                   <GitBranch className="h-3.5 w-3.5 text-[#3FB950]" />
                   <span>GitHub 独立状态分支持久化</span>
                 </span>
-                <span className="font-mono text-[11px] text-[#3FB950]">
-                  {statePersistence?.enabled
-                    ? statePersistence.syncing
-                      ? '同步写入中…'
-                      : statePersistence.pendingKeys.length > 0
-                        ? `待合并写入 (${statePersistence.pendingKeys.length})`
-                        : '已启用 · 防丢保护'
-                    : '未启用'}
+                <span
+                  className={`font-mono text-[11px] ${
+                    statePersistence?.pushDisabled || !repoPushEnabled
+                      ? 'text-[#D29922]'
+                      : statePersistence?.enabled
+                        ? 'text-[#3FB950]'
+                        : 'text-[#8B949E]'
+                  }`}
+                >
+                  {statePersistence?.pushDisabled || !repoPushEnabled
+                    ? '已禁用（受推送总开关保护）'
+                    : statePersistence?.enabled
+                      ? statePersistence.syncing
+                        ? '同步写入中…'
+                        : statePersistence.pendingKeys.length > 0
+                          ? `待合并写入 (${statePersistence.pendingKeys.length})`
+                          : '已启用 · 防丢保护'
+                      : '未启用'}
                 </span>
               </div>
 

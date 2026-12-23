@@ -23,12 +23,22 @@ import {
   DEFAULT_AGY_CODING_MODEL,
   DEFAULT_AGY_MODE,
   DEFAULT_AGY_PLAN_MODEL,
+  FIXED_TARGET_REPO,
   buildAgyPlanWorkflowYaml,
   buildAgyRunnerWorkflowYaml,
   buildCloudflareDeployWorkflowYaml,
   buildDailyFeedbackCronWorkflowYaml,
 } from '../src/lib/workflowBuilder.ts';
 import { extractCleanAssistantChatFromComment } from '../src/lib/codingChatOutput.ts';
+import {
+  formatRepoPushBlockedError,
+  isProtectedTargetRepo,
+  isTargetRepoCommitMutation,
+} from '../src/lib/repoPushGuard.ts';
+import {
+  assertRepoPushEnabled,
+  isRepoPushEnabled,
+} from './repoPushConfigStore.ts';
 
 const GITHUB_API_BASE = 'https://api.github.com';
 const syncedWorkflowFingerprints = new Map<string, string>();
@@ -255,6 +265,16 @@ export async function githubRequest<T>(
   }
 
   // Non-GET (POST / PUT / PATCH / DELETE)
+  const commitMutation = isTargetRepoCommitMutation(path, method, FIXED_TARGET_REPO.fullName);
+  if (commitMutation.isCommitMutation && !isRepoPushEnabled()) {
+    throw new Error(
+      formatRepoPushBlockedError(
+        commitMutation.description || '向目标仓库推送代码提交',
+        FIXED_TARGET_REPO.fullName
+      )
+    );
+  }
+
   rateLimitState.totalNetworkRequests += 1;
   const response = await fetch(`${GITHUB_API_BASE}${path}`, {
     ...options,
@@ -463,6 +483,7 @@ export async function createSpecDraftPr(params: {
   }
 
   const { owner, repo, artifacts } = params;
+  assertRepoPushEnabled('创建规格分支与 Draft PR', `${owner}/${repo}`);
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
   // 1. Resolve repository default branch
@@ -803,6 +824,12 @@ export async function mergeDraftPrToMain(params: {
   if (!token) {
     return { merged: false, error: '服务端未配置 GITHUB_TOKEN，无法自动合并 PR 到 main 分支。' };
   }
+  if (isProtectedTargetRepo(`${params.owner}/${params.repo}`) && !isRepoPushEnabled()) {
+    return {
+      merged: false,
+      error: formatRepoPushBlockedError(`合并 PR #${params.prNumber} 到 main 分支`),
+    };
+  }
 
   const { owner, repo, prNumber } = params;
   const mergeMethod = params.mergeMethod || 'squash';
@@ -1067,6 +1094,7 @@ async function upsertRepoFile(params: {
   content: string;
   createMessage: string;
   updateMessage: string;
+  createOnly?: boolean;
 }): Promise<{
   path: string;
   commitSha: string;
@@ -1074,8 +1102,18 @@ async function upsertRepoFile(params: {
   updated: boolean;
   skipped?: boolean;
 }> {
-  const { token, repoPath, owner, repo, baseBranch, filePath, content, createMessage, updateMessage } =
-    params;
+  const {
+    token,
+    repoPath,
+    owner,
+    repo,
+    baseBranch,
+    filePath,
+    content,
+    createMessage,
+    updateMessage,
+    createOnly,
+  } = params;
 
   let existingSha: string | undefined;
   let existingHtmlUrl: string | undefined;
@@ -1096,8 +1134,8 @@ async function upsertRepoFile(params: {
     existingSha = undefined;
   }
 
-  // Skip commit when remote file content already matches template verbatim
-  if (existingSha && existingContent !== undefined && existingContent === content) {
+  // Never overwrite an existing file when createOnly is requested, or when content matches verbatim
+  if (existingSha && (createOnly || (existingContent !== undefined && existingContent === content))) {
     return {
       path: filePath,
       commitSha: existingSha,
@@ -1162,6 +1200,7 @@ export async function syncAgyWorkflowFile(params: {
   }
 
   const { owner, repo } = params;
+  assertRepoPushEnabled('写入/更新 GitHub Actions Workflow 文件', `${owner}/${repo}`);
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   const repoMeta = await githubRequest<{ default_branch: string }>(token, repoPath);
   const baseBranch = params.baseBranch?.trim() || repoMeta.default_branch || 'main';
@@ -1224,6 +1263,16 @@ export async function ensureWorkflowsUpToDate(params: {
   repo: string;
   baseBranch?: string;
 }): Promise<{ synced: boolean; changed: boolean }> {
+  // Global repo push guard (default OFF): never commit workflows to protected target repo
+  if (isProtectedTargetRepo(`${params.owner}/${params.repo}`) && !isRepoPushEnabled()) {
+    return { synced: false, changed: false };
+  }
+  // Auto workflow sync disabled (2026-12-22): dispatch no longer commits
+  // generated workflow YAML to the target repo. Set
+  // AUTODEV_WORKFLOW_AUTOSYNC=1 to re-enable.
+  if (process.env.AUTODEV_WORKFLOW_AUTOSYNC !== '1') {
+    return { synced: false, changed: false };
+  }
   const token = process.env.GITHUB_TOKEN?.trim();
   if (!token) {
     return { synced: false, changed: false };
@@ -1280,6 +1329,7 @@ export async function ensurePlanChannelBranch(
   }
 
   // Create an isolated orphan branch (parents: []) using only Contents: write permission
+  assertRepoPushEnabled(`初始化规划产物分支 ${channelBranch}`, `${owner}/${repo}`);
   const blob = await githubRequest<{ sha: string }>(token, `${repoPath}/git/blobs`, {
     method: 'POST',
     body: JSON.stringify({
@@ -1342,6 +1392,7 @@ export async function upsertPlanChannelJson(params: {
     throw new Error('服务端未配置 GITHUB_TOKEN');
   }
   const channelBranch = params.channelBranch || AUTODEV_PLAN_CHANNEL_BRANCH;
+  assertRepoPushEnabled(`写入规划通道文件 ${params.filePath}`, `${params.owner}/${params.repo}`);
   const repoPath = `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`;
   const encodedPath = params.filePath
     .split('/')
@@ -1429,6 +1480,7 @@ export async function dispatchAgyPlanWorkflow(params: {
   }
 
   const { owner, repo, jobId } = params;
+  assertRepoPushEnabled('派发 Instabox AGY 规划工作流', `${owner}/${repo}`);
   const baseBranch = params.baseBranch?.trim() || 'main';
   const channelBranch = params.channelBranch?.trim() || AUTODEV_PLAN_CHANNEL_BRANCH;
   const agyModel = params.agyModel?.trim() || DEFAULT_AGY_PLAN_MODEL;
@@ -1561,6 +1613,7 @@ export async function dispatchAgyWorkflow(params: {
     sessionMode,
     resumeSessionId,
   } = params;
+  assertRepoPushEnabled('派发 VPS AGY 编码工作流', `${owner}/${repo}`);
   const agyModel = params.agyModel?.trim() || DEFAULT_AGY_CODING_MODEL;
   const agyMode = params.agyMode?.trim() || DEFAULT_AGY_MODE;
   const baseBranch = params.baseBranch?.trim() || 'main';
@@ -2016,6 +2069,9 @@ export async function deleteBranchRef(
   if (!token || !branchName || branchName === 'main' || branchName === 'master') {
     return false;
   }
+  if (isProtectedTargetRepo(`${owner}/${repo}`) && !isRepoPushEnabled()) {
+    return false;
+  }
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   try {
     const res = await fetch(
@@ -2240,6 +2296,9 @@ export async function resetAutodevRepoArtifacts(
   const token = process.env.GITHUB_TOKEN?.trim();
   if (!token) {
     throw new Error('未配置 GITHUB_TOKEN，无法清理 GitHub PR、分支与 Actions 记录');
+  }
+  if (options.resetPrsAndBranches !== false) {
+    assertRepoPushEnabled('清理目标仓库 PR 与分支', `${owner}/${repo}`);
   }
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   const closedPrNumbers: number[] = [];
@@ -2584,6 +2643,7 @@ export async function commitRevisionFeedbackToBranch(params: {
   if (!token) {
     throw new Error('服务端未配置 GITHUB_TOKEN，无法写入退回修改指令文件。');
   }
+  assertRepoPushEnabled('向 PR 分支提交退回修改指令', `${params.owner}/${params.repo}`);
   const repoPath = `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`;
   const res = await upsertRepoFile({
     token,
@@ -2613,6 +2673,7 @@ export async function commitRsiGuidelinesToBranch(params: {
   if (!token) {
     throw new Error('服务端未配置 GITHUB_TOKEN，无法写入 RSI 自进化编码约束文档。');
   }
+  assertRepoPushEnabled('向 PR 分支提交 RSI 工程约束文档', `${params.owner}/${params.repo}`);
   const repoPath = `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`;
   const res = await upsertRepoFile({
     token,
@@ -2659,6 +2720,7 @@ export async function wipeRepoCodeToScratch(
   if (!token) {
     throw new Error('服务端未配置 GITHUB_TOKEN，无法清空目标仓库代码。');
   }
+  assertRepoPushEnabled('清空目标仓库代码并重写主分支', `${owner}/${repo}`);
 
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
@@ -2891,6 +2953,7 @@ export async function updateDraftPrDocsOnBranch(params: {
   if (!token) {
     throw new Error('服务端未配置 GITHUB_TOKEN，无法更新已有 Draft PR 分支文档。');
   }
+  assertRepoPushEnabled('向 Draft PR 分支提交更新文档', `${params.owner}/${params.repo}`);
   const repoPath = `/repos/${encodeURIComponent(params.owner)}/${encodeURIComponent(params.repo)}`;
   const refData = await githubRequest<{ object: { sha: string } }>(
     token,
@@ -2985,6 +3048,7 @@ export async function syncDailyFeedbackWorkflowFile(params: {
     throw new Error('服务端未配置 GITHUB_TOKEN，无法写入每日反馈定时巡检 Workflow。');
   }
   const { owner, repo } = params;
+  assertRepoPushEnabled('写入每日用户反馈巡检 Workflow', `${owner}/${repo}`);
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   const repoMeta = await githubRequest<{ default_branch: string }>(token, repoPath);
   const baseBranch = params.baseBranch?.trim() || repoMeta.default_branch || 'main';
@@ -2999,6 +3063,7 @@ export async function syncDailyFeedbackWorkflowFile(params: {
     content: buildDailyFeedbackCronWorkflowYaml(owner),
     createMessage: 'chore(autodev): add daily user feedback triage cron workflow',
     updateMessage: 'chore(autodev): update daily user feedback triage cron workflow',
+    createOnly: true,
   });
 }
 
@@ -3061,6 +3126,7 @@ export async function commitFilesToBranchAtomic(params: {
     throw new Error('服务端未配置 GITHUB_TOKEN，无法提交文件到目标仓库。');
   }
   const { owner, repo, branch, commitMessage, files } = params;
+  assertRepoPushEnabled(`原子提交文件到分支 ${branch}`, `${owner}/${repo}`);
   const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
   const ref = await githubRequest<{ object: { sha: string } }>(
     token,

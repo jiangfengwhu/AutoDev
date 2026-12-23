@@ -35,7 +35,8 @@ export type AuditActionType =
   | 'prod_error_full_plan_started'
   | 'daily_feedback_full_plan_started'
   | 'feedback_direct_full_plan_started'
-  | 'ai_model_config_updated';
+  | 'ai_model_config_updated'
+  | 'repo_push_config_updated';
 
 export interface AuditLogEntry {
   id: string;
@@ -188,6 +189,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditActionType, string> = {
   daily_feedback_full_plan_started: '每日反馈合批启动完整策划',
   feedback_direct_full_plan_started: '单条反馈启动完整策划',
   ai_model_config_updated: '更新 AI 模型与容灾配置',
+  repo_push_config_updated: '切换目标仓库推送总开关',
 };
 
 export const REQUIREMENT_STATUS_META: Record<

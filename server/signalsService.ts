@@ -32,13 +32,13 @@ import {
   listGitHubActionRuns,
   listOpenAutodevPrs,
   putGitHubRepoSecret,
-  syncDailyFeedbackWorkflowFile,
 } from './githubService.ts';
 import {
   deployBranchPreviewToCloudflare,
   putCloudflareWorkerSecret,
   resolveCloudflareWorkerUrl,
 } from './cloudflareDeployService.ts';
+import { isRepoPushEnabled } from './repoPushConfigStore.ts';
 import {
   createAndStartAnalysisJob,
   getRunningAnalysisJob,
@@ -545,6 +545,9 @@ export async function ensureAtdV1FeedbackReplyBridgeSynced(): Promise<{
   deployed: boolean;
   error?: string;
 }> {
+  if (!isRepoPushEnabled()) {
+    return { synced: false, changed: false, deployed: false };
+  }
   const token = process.env.GITHUB_TOKEN?.trim();
   if (!token) {
     return { synced: false, changed: false, deployed: false, error: 'GITHUB_TOKEN 未配置' };
@@ -856,19 +859,7 @@ export async function syncAtdV1SignalsInfra(overrideStudioUrl?: string): Promise
   let feedbackBridgeSynced = false;
 
   if (process.env.GITHUB_TOKEN?.trim()) {
-    try {
-      await syncDailyFeedbackWorkflowFile({
-        owner: FIXED_TARGET_REPO.owner,
-        repo: FIXED_TARGET_REPO.name,
-        baseBranch: FIXED_TARGET_REPO.defaultBranch,
-      });
-      workflowSynced = true;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      errors.push(`workflow:${msg}`);
-      console.warn('[AutoDev Signals] Daily workflow sync warning:', msg);
-    }
-
+    // Automatic workflow commits on target repo main branch are disabled.
     const bridgeRes = await ensureAtdV1FeedbackReplyBridgeSynced();
     feedbackBridgeSynced = bridgeRes.synced;
     if (!bridgeRes.synced && bridgeRes.error) {
