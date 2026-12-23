@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AnalysisJob,
   BackgroundTask,
@@ -16,14 +16,11 @@ import { RequirementsBoardView } from './components/RequirementsBoardView';
 import { PipelineBoardView } from './components/PipelineBoardView';
 import { ApprovalView } from './components/ApprovalView';
 import { QualityRsiView, type QualityFocusTarget } from './components/QualityRsiView';
-import { RequirementReportModal } from './components/RequirementReportModal';
 import { ToastContainer } from './components/ToastContainer';
-import { DepartmentPavilionModal } from './components/village/DepartmentPavilionModal';
 import { EditUnlockModal } from './components/village/EditUnlockModal';
-import { PreviewZoomModal } from './components/cleanroom/PreviewZoomModal';
-import { VillageViewport } from './components/village/VillageViewport';
-import { VillageBottomDock } from './components/village/VillageBottomDock';
-import type { AtmospherePresetId, CameraPresetId, VillageBuildingId } from './scene/villageConfig';
+import { WorkspaceShellHeader } from './components/WorkspaceShellHeader';
+import { OperationalWorkspaceGuard } from './components/OperationalWorkspaceGuard';
+import type { VillageBuildingId } from './scene/villageConfig';
 import { FIXED_TARGET_REPO } from './lib/workflowBuilder';
 import { clearPrdDraft, loadPrdDraft } from './lib/prdDraftStorage';
 import {
@@ -52,6 +49,15 @@ import {
   sendBrowserNotification,
   type BrowserNotificationPermission,
 } from './lib/browserNotifications';
+import {
+  buildWorkspaceUrl,
+  OPERATIONAL_ROUTES,
+  parseWorkspaceLocation,
+  stationIdToRoute,
+  type WorkspaceRouteId,
+} from './lib/workspaceRouter';
+
+const LiveStudioRoute = lazy(() => import('./components/village/LiveStudioRoute'));
 
 const DEFAULT_PINNED_REPO: SelectedTargetRepo = {
   fullName: FIXED_TARGET_REPO.fullName,
@@ -78,25 +84,23 @@ const ROOM_TO_STATION: Record<Exclude<NavSectionId, 'studio'>, FactoryStationId>
 };
 
 export default function App() {
+  // Routed Workspace Navigation State (synchronized with History API + URLSearchParams)
+  const [activeRoute, setActiveRoute] = useState<WorkspaceRouteId>(() =>
+    typeof window !== 'undefined'
+      ? parseWorkspaceLocation(window.location.pathname, window.location.search).route
+      : 'environment'
+  );
+
   // Factory Display Mode: Real Live Production vs Interactive Closed-Loop Demo Simulation
   const [factoryMode, setFactoryMode] = useState<FactoryMode>('real');
   const [demoPhaseIndex, setDemoPhaseIndex] = useState(0);
   const [demoPlaying, setDemoPlaying] = useState(true);
   const [demoManualStamped, setDemoManualStamped] = useState(false);
 
-  // 3D Miniature Village Camera & 4-Season Atmosphere State
-  const [atmospherePreset, setAtmospherePreset] = useState<AtmospherePresetId>('day');
-  const [cameraPreset, setCameraPreset] = useState<CameraPresetId | null>('overview');
-  const [cameraPresetNonce, setCameraPresetNonce] = useState(0);
+  // Optional 3D Studio building focus target (triggered from BackgroundTasksPanel)
   const [focusBuildingId, setFocusBuildingId] = useState<VillageBuildingId | null>(null);
   const [focusBuildingNonce, setFocusBuildingNonce] = useState(0);
-
-  // Active right-side deep-dive station drawer
-  const [drawerStationId, setDrawerStationId] = useState<FactoryStationId | null>(null);
-  const [previewZoomOpen, setPreviewZoomOpen] = useState(false);
-  const [reportModalRequirementId, setReportModalRequirementId] = useState<string | null>(null);
   const [approvedStampRunId, setApprovedStampRunId] = useState<string | null>(null);
-  const [showBuildingLabels, setShowBuildingLabels] = useState(true);
 
   // Browser desktop notification state (fires on every task completion/failure)
   const [notificationPermission, setNotificationPermission] =
@@ -121,7 +125,11 @@ export default function App() {
 
   const [selectedRepo, setSelectedRepo] = useState<SelectedTargetRepo>(DEFAULT_PINNED_REPO);
   const [runs, setRuns] = useState<PipelineRun[]>([]);
-  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [activeRunId, setActiveRunId] = useState<string | null>(() =>
+    typeof window !== 'undefined'
+      ? parseWorkspaceLocation(window.location.pathname, window.location.search).runId
+      : null
+  );
 
   const [analysisJob, setAnalysisJob] = useState<AnalysisJob | null>(null);
   const [analysisJobs, setAnalysisJobs] = useState<AnalysisJob[]>([]);
@@ -226,6 +234,34 @@ export default function App() {
     [pushToast]
   );
 
+  const syncBrowserUrl = useCallback(
+    (route: WorkspaceRouteId, runId?: string | null, mode: 'push' | 'replace' = 'push') => {
+      if (typeof window === 'undefined') return;
+      const nextUrl = buildWorkspaceUrl(route, runId);
+      const currentUrl = `${window.location.pathname}${window.location.search}`;
+      if (currentUrl === nextUrl) return;
+      if (mode === 'replace') {
+        window.history.replaceState({ route, runId: runId ?? null }, '', nextUrl);
+      } else {
+        window.history.pushState({ route, runId: runId ?? null }, '', nextUrl);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const parsed = parseWorkspaceLocation(window.location.pathname, window.location.search);
+      setActiveRoute(parsed.route);
+      if (parsed.runId !== null) {
+        setActiveRunId(parsed.runId);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   const notifyDesktop = useCallback(
     (params: {
       title: string;
@@ -239,11 +275,15 @@ export default function App() {
         tag: params.tag,
         enabled: notificationsEnabled,
         onClick: params.stationId
-          ? () => setDrawerStationId(params.stationId!)
+          ? () => {
+              const targetRoute = stationIdToRoute(params.stationId!);
+              setActiveRoute(targetRoute);
+              syncBrowserUrl(targetRoute, activeRunId, 'push');
+            }
           : undefined,
       });
     },
-    [notificationsEnabled]
+    [activeRunId, notificationsEnabled, syncBrowserUrl]
   );
 
   const handleToggleNotifications = useCallback(async () => {
@@ -936,10 +976,13 @@ export default function App() {
     refreshNonce,
   ]);
 
-  // Open a specific station's right frosted drawer (cleaning up finished PRD draft if opening ST-01)
-  const openStationDrawer = useCallback(
-    (stationId: FactoryStationId) => {
-      if (stationId === 'ST-01') {
+  // Navigate to a workspace route (cleaning up finished PRD draft when opening /prd)
+  const navigateToRoute = useCallback(
+    (
+      route: WorkspaceRouteId,
+      options?: { runId?: string | null; replace?: boolean }
+    ) => {
+      if (route === 'prd') {
         const linkedRun = analysisJob?.runId
           ? runs.find((r) => r.id === analysisJob.runId) ?? analysisJob.run ?? null
           : null;
@@ -960,15 +1003,40 @@ export default function App() {
           setPrdDraft({ prdTitle: '', techStackHint: '', prdContent: '' });
         }
       }
-      setDrawerStationId(stationId);
+
+      const nextRunId =
+        options?.runId !== undefined ? options.runId : activeRunId;
+      if (options?.runId !== undefined) {
+        setActiveRunId(options.runId);
+      }
+      setActiveRoute(route);
+      syncBrowserUrl(route, nextRunId, options?.replace ? 'replace' : 'push');
     },
-    [analysisJob, runs]
+    [activeRunId, analysisJob, runs, syncBrowserUrl]
+  );
+
+  const navigateToStation = useCallback(
+    (stationId: FactoryStationId, runId?: string | null) => {
+      navigateToRoute(
+        stationIdToRoute(stationId),
+        runId !== undefined ? { runId } : undefined
+      );
+    },
+    [navigateToRoute]
+  );
+
+  const handleSelectRun = useCallback(
+    (runId: string) => {
+      setActiveRunId(runId);
+      syncBrowserUrl(activeRoute, runId, 'push');
+    },
+    [activeRoute, syncBrowserUrl]
   );
 
   const handleNavigateFromTasksDrawer = useCallback(
     (section: NavSectionId, task?: BackgroundTask) => {
       if (section === 'studio') {
-        setDrawerStationId(null);
+        navigateToRoute('studio');
       } else {
         if (
           task &&
@@ -978,7 +1046,7 @@ export default function App() {
           task.result.jobId
         ) {
           void fetchRunsAndLatestJob();
-          openStationDrawer('ST-01');
+          navigateToRoute('prd');
           return;
         }
         if (section === 'quality' && task) {
@@ -988,20 +1056,11 @@ export default function App() {
             setFocusedQualityTarget({ topSection: 'errors', nonce: Date.now() });
           }
         }
-        openStationDrawer(ROOM_TO_STATION[section]);
+        navigateToRoute(section, task?.runId ? { runId: task.runId } : undefined);
       }
     },
-    [fetchRunsAndLatestJob, openStationDrawer]
+    [fetchRunsAndLatestJob, navigateToRoute]
   );
-
-  const handleSelectCameraPreset = useCallback((preset: CameraPresetId) => {
-    setCameraPreset(preset);
-    setCameraPresetNonce((n) => n + 1);
-  }, []);
-
-  const handleUserOrbitStart = useCallback(() => {
-    setCameraPreset(null);
-  }, []);
 
   const handleSwitchMode = (nextMode: FactoryMode) => {
     setFactoryMode(nextMode);
@@ -1009,9 +1068,6 @@ export default function App() {
       setDemoPhaseIndex(0);
       setDemoManualStamped(false);
       setDemoPlaying(true);
-      handleSelectCameraPreset('overview');
-    } else {
-      handleSelectCameraPreset('overview');
     }
   };
 
@@ -1056,247 +1112,209 @@ export default function App() {
     backgroundTasks.filter((t) => t.status === 'running').length +
     (analysisJob?.status === 'running' ? 1 : 0);
 
+  const currentRouteMeta = useMemo(
+    () =>
+      OPERATIONAL_ROUTES.find((r) => r.id === activeRoute) ??
+      OPERATIONAL_ROUTES[0],
+    [activeRoute]
+  );
+
   return (
-    <div className="relative w-screen h-screen overflow-hidden text-[#0F172A] bg-[#B6DCF6]">
-      {/* =====================================================================
-          FULL-SCREEN 3D SUNLIT MINIATURE ARCHITECTURAL AUTOMATION VILLAGE
-         ===================================================================== */}
-      <VillageViewport
-        snapshot={factorySnapshot}
+    <div className="flex flex-col w-screen h-screen overflow-hidden text-[#0F172A] bg-[#F6F8FA]">
+      {/* Persistent Top Operational Header & Routed Department Navigation */}
+      <WorkspaceShellHeader
+        activeRoute={activeRoute}
         repoFullName={selectedRepo.fullName}
         factoryMode={factoryMode}
-        atmospherePreset={atmospherePreset}
-        cameraPreset={cameraPreset}
-        cameraPresetNonce={cameraPresetNonce}
+        snapshot={factorySnapshot}
         runningTasksCount={runningTasksCount}
-        focusBuildingId={focusBuildingId}
-        focusBuildingNonce={focusBuildingNonce}
-        showBuildingLabels={showBuildingLabels}
-        paused={Boolean(
-          drawerStationId ||
-            tasksDrawerOpen ||
-            previewZoomOpen ||
-            reportModalRequirementId ||
-            unlockModalOpen
-        )}
-        onSelectStation={openStationDrawer}
-        onSelectBackgroundTasks={() => setTasksDrawerOpen(true)}
-        onSwitchMode={handleSwitchMode}
-        onUserOrbitStart={handleUserOrbitStart}
-        onCelebrationComplete={() => setCelebratingDeliveredRunId(null)}
-      />
-
-      {/* =====================================================================
-          COLLAPSIBLE BOTTOM-CENTER CAMERA, SEASON & DEPARTMENT CONTROL DOCK
-         ===================================================================== */}
-      <VillageBottomDock
-        factoryMode={factoryMode}
-        cameraPreset={cameraPreset}
-        atmospherePreset={atmospherePreset}
-        runningTasksCount={runningTasksCount}
-        demoPhaseIndex={demoPhaseIndex}
-        demoPlaying={demoPlaying}
-        showBuildingLabels={showBuildingLabels}
-        onToggleBuildingLabels={() => setShowBuildingLabels((prev) => !prev)}
         notificationPermission={notificationPermission}
         notificationsEnabled={notificationsEnabled}
-        onToggleNotifications={handleToggleNotifications}
         isEditUnlocked={isEditUnlocked}
-        onOpenUnlockModal={() => openUnlockModal()}
-        onSelectCameraPreset={handleSelectCameraPreset}
-        onSelectAtmosphere={setAtmospherePreset}
-        onOpenStation={openStationDrawer}
+        onNavigate={(route) => navigateToRoute(route)}
+        onSwitchMode={handleSwitchMode}
         onOpenTasks={() => setTasksDrawerOpen(true)}
-        onDemoSelectPhase={(idx) => {
-          setDemoPlaying(false);
-          setDemoPhaseIndex(idx);
-          if (idx < 6) setDemoManualStamped(false);
-        }}
-        onDemoTogglePlay={() => setDemoPlaying((p) => !p)}
-        onDemoNextStep={() => {
-          setDemoPhaseIndex((prev) => {
-            const next = (prev + 1) % DEMO_PIPELINE_PHASES.length;
-            if (next === 0) setDemoManualStamped(false);
-            return next;
-          });
-        }}
-        onDemoReplay={() => {
-          setDemoPhaseIndex(0);
-          setDemoManualStamped(false);
-          setDemoPlaying(true);
-        }}
+        onToggleNotifications={handleToggleNotifications}
+        onOpenUnlockModal={() => openUnlockModal()}
       />
 
-      {/* =====================================================================
-          CENTERED ARCHITECTURAL PAVILION DEPARTMENT DETAIL MODAL
-         ===================================================================== */}
-      <DepartmentPavilionModal
-        stationId={drawerStationId}
-        snapshot={factorySnapshot}
-        repoFullName={selectedRepo.fullName}
-        isEditUnlocked={isEditUnlocked}
-        onOpenUnlockModal={openUnlockModal}
-        onSelectStation={openStationDrawer}
-        onFocusBuilding={(sid) => {
-          setCameraPreset(null);
-          setFocusBuildingId(sid);
-          setFocusBuildingNonce((n) => n + 1);
-        }}
-        onClose={() => setDrawerStationId(null)}
-      >
-        {drawerStationId === 'ST-00' && (
-          <EnvironmentView
-            status={status}
-            loading={statusLoading}
-            error={statusError}
-            onRefresh={fetchIntegrationsStatus}
-            selectedRepo={selectedRepo}
-            onSelectRepo={handleSelectRepo}
-            onEnvironmentReset={handleEnvironmentReset}
-            onBackgroundTaskStarted={handleBackgroundTaskStarted}
-            onOpenSignalsTab={(tab) => {
-              setFocusedQualityTarget({
-                topSection: tab,
-                nonce: Date.now(),
-              });
-              openStationDrawer('ST-03');
-            }}
-            refreshNonce={refreshNonce}
-            onErrorToast={pushErrorToast}
-            onSuccessToast={pushSuccessToast}
-          />
-        )}
-
-        {drawerStationId === 'ST-01' && (
-          <PrdWorkspaceView
-            selectedRepo={selectedRepo}
-            activeRun={analysisJob === null ? null : activeRun}
-            analysisJob={analysisJob}
-            prdDraft={prdDraft}
-            draftSavedAt={draftSavedAt}
-            onDraftSavedAtChange={setDraftSavedAt}
-            onChangePrdDraft={handlePrdDraftChange}
-            onResetWorkspace={handleResetPrdWorkspace}
-            onJobStarted={handleJobStarted}
-            onRunUpdated={handleRunUpdated}
-            onBackgroundTaskStarted={handleBackgroundTaskStarted}
-            onClosePavilion={() => setDrawerStationId(null)}
-            onGoToEnvironment={() => openStationDrawer('ST-00')}
-            onGoToPipeline={() => openStationDrawer('ST-02')}
-            onGoToApproval={(runId) => {
-              setActiveRunId(runId);
-              openStationDrawer('ST-04');
-            }}
-            onErrorToast={pushErrorToast}
-            onSuccessToast={pushSuccessToast}
-          />
-        )}
-
-        {drawerStationId === 'ST-02' && (
-          <PipelineBoardView
-            runs={runs}
-            relatedJobs={analysisJobs}
-            selectedRunId={activeRunId}
-            onSelectRun={setActiveRunId}
-            cloudflareStatus={status?.cloudflare}
-            githubConnected={Boolean(status?.github.connected)}
-            isRequirementInProgress={isRequirementInProgress}
-            onGoToNewPrd={() => openStationDrawer('ST-01')}
-            onGoToApproval={(runId) => {
-              setActiveRunId(runId);
-              openStationDrawer('ST-04');
-            }}
-            onErrorToast={pushErrorToast}
-            onSuccessToast={pushSuccessToast}
-          />
-        )}
-
-        {drawerStationId === 'ST-03' && (
-          <QualityRsiView
+      {/* Active Route Content: Full-Viewport Operational Workspaces or Optional Lazy 3D Live Studio */}
+      {activeRoute === 'studio' ? (
+        <Suspense
+          fallback={
+            <div
+              data-testid="live-studio-loading"
+              className="flex-1 flex items-center justify-center bg-[#F6F8FA] text-[13px] font-medium text-[#64748B]"
+            >
+              正在加载 3D Live Studio…
+            </div>
+          }
+        >
+          <LiveStudioRoute
+            snapshot={factorySnapshot}
             repoFullName={selectedRepo.fullName}
-            focusedTarget={focusedQualityTarget}
-            onClearFocusedTarget={handleClearFocusedQualityTarget}
-            activeTasks={backgroundTasks}
-            onBackgroundTaskStarted={handleBackgroundTaskStarted}
-            onOpenPrdWorkspace={(runId) => {
-              if (runId) setActiveRunId(runId);
-              void fetchRunsAndLatestJob();
-              openStationDrawer('ST-01');
+            factoryMode={factoryMode}
+            runningTasksCount={runningTasksCount}
+            demoPhaseIndex={demoPhaseIndex}
+            demoPlaying={demoPlaying}
+            focusBuildingId={focusBuildingId}
+            focusBuildingNonce={focusBuildingNonce}
+            paused={Boolean(tasksDrawerOpen || unlockModalOpen)}
+            onSelectStation={(sid) => navigateToStation(sid)}
+            onSelectBackgroundTasks={() => setTasksDrawerOpen(true)}
+            onSwitchMode={handleSwitchMode}
+            onCelebrationComplete={() => setCelebratingDeliveredRunId(null)}
+            onDemoSelectPhase={(idx) => {
+              setDemoPlaying(false);
+              setDemoPhaseIndex(idx);
+              if (idx < 6) setDemoManualStamped(false);
             }}
-            onClosePavilion={() => setDrawerStationId(null)}
-            refreshNonce={refreshNonce}
-            onErrorToast={pushErrorToast}
-            onSuccessToast={pushSuccessToast}
-          />
-        )}
-
-        {drawerStationId === 'ST-04' && (
-          <ApprovalView
-            runs={runs}
-            selectedRunId={activeRunId}
-            onSelectRun={setActiveRunId}
-            onRunUpdated={handleRunUpdated}
-            onBackgroundTaskStarted={handleBackgroundTaskStarted}
-            onClosePavilion={() => setDrawerStationId(null)}
-            isRequirementInProgress={isRequirementInProgress}
-            onGoToNewPrd={() => openStationDrawer('ST-01')}
-            onGoToQuality={(target) => {
-              setFocusedQualityTarget({
-                reportId: target?.reportId,
-                actionsRunId: target?.actionsRunId,
-                nonce: Date.now(),
+            onDemoTogglePlay={() => setDemoPlaying((p) => !p)}
+            onDemoNextStep={() => {
+              setDemoPhaseIndex((prev) => {
+                const next = (prev + 1) % DEMO_PIPELINE_PHASES.length;
+                if (next === 0) setDemoManualStamped(false);
+                return next;
               });
-              openStationDrawer('ST-03');
             }}
-            onErrorToast={pushErrorToast}
-            onSuccessToast={pushSuccessToast}
+            onDemoReplay={() => {
+              setDemoPhaseIndex(0);
+              setDemoManualStamped(false);
+              setDemoPlaying(true);
+            }}
           />
-        )}
+        </Suspense>
+      ) : (
+        <OperationalWorkspaceGuard
+          isEditUnlocked={isEditUnlocked}
+          onOpenUnlockModal={openUnlockModal}
+          ariaLabel={`${currentRouteMeta.label} 工作台`}
+        >
+          {activeRoute === 'environment' && (
+            <EnvironmentView
+              status={status}
+              loading={statusLoading}
+              error={statusError}
+              onRefresh={fetchIntegrationsStatus}
+              selectedRepo={selectedRepo}
+              onSelectRepo={handleSelectRepo}
+              onEnvironmentReset={handleEnvironmentReset}
+              onBackgroundTaskStarted={handleBackgroundTaskStarted}
+              onOpenSignalsTab={(tab) => {
+                setFocusedQualityTarget({
+                  topSection: tab,
+                  nonce: Date.now(),
+                });
+                navigateToRoute('quality');
+              }}
+              refreshNonce={refreshNonce}
+              onErrorToast={pushErrorToast}
+              onSuccessToast={pushSuccessToast}
+            />
+          )}
 
-        {drawerStationId === 'ST-05' && (
-          <RequirementsBoardView
-            repoFullName={selectedRepo.fullName}
-            isRequirementInProgress={isRequirementInProgress}
-            refreshNonce={refreshNonce}
-            onGoToNewPrd={() => openStationDrawer('ST-01')}
-            onGoToPipeline={(runId) => {
-              setActiveRunId(runId);
-              openStationDrawer('ST-02');
-            }}
-            onGoToApproval={(runId) => {
-              setActiveRunId(runId);
-              openStationDrawer('ST-04');
-            }}
-            onBackgroundTaskStarted={handleBackgroundTaskStarted}
-            onRecordDeleted={handleRecordDeleted}
-            onSuccessToast={pushSuccessToast}
-            onErrorToast={pushErrorToast}
-          />
-        )}
-      </DepartmentPavilionModal>
+          {activeRoute === 'prd' && (
+            <PrdWorkspaceView
+              selectedRepo={selectedRepo}
+              activeRun={analysisJob === null ? null : activeRun}
+              analysisJob={analysisJob}
+              prdDraft={prdDraft}
+              draftSavedAt={draftSavedAt}
+              onDraftSavedAtChange={setDraftSavedAt}
+              onChangePrdDraft={handlePrdDraftChange}
+              onResetWorkspace={handleResetPrdWorkspace}
+              onJobStarted={handleJobStarted}
+              onRunUpdated={handleRunUpdated}
+              onBackgroundTaskStarted={handleBackgroundTaskStarted}
+              onGoToEnvironment={() => navigateToRoute('environment')}
+              onGoToPipeline={() => navigateToRoute('pipeline')}
+              onGoToApproval={(runId) => {
+                navigateToRoute('approval', { runId });
+              }}
+              onErrorToast={pushErrorToast}
+              onSuccessToast={pushSuccessToast}
+            />
+          )}
 
-      {/* Preview Zoom Modal (ST-04) */}
-      <PreviewZoomModal
-        open={previewZoomOpen}
-        mode={factoryMode}
-        previewUrl={factorySnapshot.st04.previewUrl}
-        title={factorySnapshot.st04.previewTitle}
-        subtitle={factorySnapshot.st04.previewSubtitle}
-        prNumber={factorySnapshot.st04.prNumber}
-        onClose={() => setPreviewZoomOpen(false)}
-      />
+          {activeRoute === 'pipeline' && (
+            <PipelineBoardView
+              runs={runs}
+              relatedJobs={analysisJobs}
+              selectedRunId={activeRunId}
+              onSelectRun={handleSelectRun}
+              cloudflareStatus={status?.cloudflare}
+              githubConnected={Boolean(status?.github.connected)}
+              isRequirementInProgress={isRequirementInProgress}
+              onGoToNewPrd={() => navigateToRoute('prd')}
+              onGoToApproval={(runId) => {
+                navigateToRoute('approval', { runId });
+              }}
+              onErrorToast={pushErrorToast}
+              onSuccessToast={pushSuccessToast}
+            />
+          )}
 
-      {/* Direct Full Requirement Report Modal (ST-05 1-Click) */}
-      {reportModalRequirementId && (
-        <RequirementReportModal
-          requirementId={reportModalRequirementId}
-          onClose={() => setReportModalRequirementId(null)}
-          onSuccessToast={pushSuccessToast}
-          onErrorToast={pushErrorToast}
-        />
+          {activeRoute === 'quality' && (
+            <QualityRsiView
+              repoFullName={selectedRepo.fullName}
+              focusedTarget={focusedQualityTarget}
+              onClearFocusedTarget={handleClearFocusedQualityTarget}
+              activeTasks={backgroundTasks}
+              onBackgroundTaskStarted={handleBackgroundTaskStarted}
+              onOpenPrdWorkspace={(runId) => {
+                void fetchRunsAndLatestJob();
+                navigateToRoute('prd', runId ? { runId } : undefined);
+              }}
+              refreshNonce={refreshNonce}
+              onErrorToast={pushErrorToast}
+              onSuccessToast={pushSuccessToast}
+            />
+          )}
+
+          {activeRoute === 'approval' && (
+            <ApprovalView
+              runs={runs}
+              selectedRunId={activeRunId}
+              onSelectRun={handleSelectRun}
+              onRunUpdated={handleRunUpdated}
+              onBackgroundTaskStarted={handleBackgroundTaskStarted}
+              isRequirementInProgress={isRequirementInProgress}
+              onGoToNewPrd={() => navigateToRoute('prd')}
+              onGoToQuality={(target) => {
+                setFocusedQualityTarget({
+                  reportId: target?.reportId,
+                  actionsRunId: target?.actionsRunId,
+                  nonce: Date.now(),
+                });
+                navigateToRoute('quality');
+              }}
+              onErrorToast={pushErrorToast}
+              onSuccessToast={pushSuccessToast}
+            />
+          )}
+
+          {activeRoute === 'requirements' && (
+            <RequirementsBoardView
+              repoFullName={selectedRepo.fullName}
+              isRequirementInProgress={isRequirementInProgress}
+              refreshNonce={refreshNonce}
+              onGoToNewPrd={() => navigateToRoute('prd')}
+              onGoToPipeline={(runId) => {
+                navigateToRoute('pipeline', { runId });
+              }}
+              onGoToApproval={(runId) => {
+                navigateToRoute('approval', { runId });
+              }}
+              onBackgroundTaskStarted={handleBackgroundTaskStarted}
+              onRecordDeleted={handleRecordDeleted}
+              onSuccessToast={pushSuccessToast}
+              onErrorToast={pushErrorToast}
+            />
+          )}
+        </OperationalWorkspaceGuard>
       )}
 
-      {/* Detached Background Operations 3D Cleanroom Glass Modal */}
+      {/* Detached Background Operations Modal */}
       <BackgroundTasksPanel
         open={tasksDrawerOpen}
         onClose={() => setTasksDrawerOpen(false)}
@@ -1304,7 +1322,7 @@ export default function App() {
         runningAnalysisJob={analysisJob}
         repoFullName={selectedRepo.fullName}
         onFocusOpsBuilding={() => {
-          setCameraPreset(null);
+          navigateToRoute('studio');
           setFocusBuildingId('BG-OPS');
           setFocusBuildingNonce((n) => n + 1);
         }}

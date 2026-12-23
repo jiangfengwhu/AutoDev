@@ -4268,6 +4268,11 @@ async function startServer() {
     }
   });
 
+  // Return JSON 404 for unknown /api/* routes before SPA fallback
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found' });
+  });
+
   // Vite middleware in dev (lazy-loaded so production startup never imports Vite), static build in production
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

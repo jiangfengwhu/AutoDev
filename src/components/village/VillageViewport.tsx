@@ -111,7 +111,12 @@ export function VillageViewport({
 
   useEffect(() => {
     const updateSize = () => {
-      setViewportSize({ w: window.innerWidth, h: window.innerHeight });
+      const el = mountRef.current;
+      if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+        setViewportSize({ w: el.clientWidth, h: el.clientHeight });
+      } else {
+        setViewportSize({ w: window.innerWidth, h: window.innerHeight });
+      }
     };
     updateSize();
     window.addEventListener('resize', updateSize);
@@ -210,7 +215,7 @@ export function VillageViewport({
   return (
     <div
       data-testid="village-viewport"
-      className="relative w-screen h-screen overflow-hidden select-none bg-[#B6DCF6]"
+      className="relative w-full h-full overflow-hidden select-none bg-[#B6DCF6]"
     >
       {/* Isolated WebGL Canvas Container */}
       <div
@@ -521,7 +526,7 @@ export function VillageViewport({
       {hud?.celebrationActive && (
         <div
           data-testid="village-celebration-banner"
-          className="pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 z-30 village-pavilion-enter"
+          className="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 z-30 village-pavilion-enter"
         >
           <div className="inline-flex items-center gap-2.5 rounded-full border border-[#6EE7B7] bg-white/95 px-5 py-2.5 shadow-[0_16px_40px_-10px_rgba(5,150,105,0.34)]">
             <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#ECFDF5] text-[#059669]">
@@ -540,7 +545,7 @@ export function VillageViewport({
       {/* =====================================================================
           TOP-LEFT MINIMAL PIPELINE COUNTER PILL (Video 00:34–00:53)
          ===================================================================== */}
-      <div className="fixed top-4 left-4 z-20 flex flex-col gap-2">
+      <div className="absolute top-4 left-4 z-20 flex flex-col gap-2">
         <button
           type="button"
           data-testid="village-pipeline-counter"
@@ -577,7 +582,7 @@ export function VillageViewport({
       {/* =====================================================================
           TOP-RIGHT MINIMAL CLOCK & WEATHER CARD + MODE SWITCH (Video 00:01–00:53)
          ===================================================================== */}
-      <div className="fixed top-4 right-4 z-20 flex flex-col items-end gap-2">
+      <div className="absolute top-4 right-4 z-20 flex flex-col items-end gap-2">
         <div
           data-testid="village-weather-card"
           className="rounded-2xl bg-white/94 border border-white/80 px-4 py-2.5 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.14),0_2px_6px_rgba(15,23,42,0.05)] min-w-[176px]"
